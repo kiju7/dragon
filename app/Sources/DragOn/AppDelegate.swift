@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installBundledExtensions()
         Selection.cleanClipboardImages(keep: 0)  // 지난번에 남은 클립보드 이미지 정리
         config = Config.load()
+        // 결과 창의 서식 미리보기가 바로 뜨도록 웹 화면을 미리 하나 띄워 둔다 (메모리 약 20MB)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { WebWarmer.prewarm() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Brand.menuBarImage()

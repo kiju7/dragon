@@ -1017,6 +1017,37 @@ private struct PlainText: NSViewRepresentable {
     }
 }
 
+/// 미리 띄워 둔 웹 화면. 웹 화면은 처음 띄울 때 뒤에서 프로세스 여러 개가 새로 떠서 0.3~0.8초 걸리므로,
+/// 앱이 켜질 때 하나를 만들어 두었다가 결과 창이 가져가고, 가져가면 다음 것을 다시 만들어 둔다.
+/// 캐시 저장소도 하나를 같이 써서 네트워크 프로세스를 창마다 새로 띄우지 않는다 (디스크에는 남기지 않음)
+enum WebWarmer {
+    private static let store = WKWebsiteDataStore.nonPersistent()
+    private static var spare: WKWebView?
+
+    private static func make() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
+        cfg.websiteDataStore = store
+        cfg.userContentController = WKUserContentController()
+        let v = WKWebView(frame: .zero, configuration: cfg)
+        v.setValue(false, forKey: "drawsBackground")  // 카드 배경이 비치도록
+        v.loadHTMLString("<html></html>", baseURL: nil)  // 빈 쪽을 열어 그리기 프로세스까지 띄워 둔다
+        return v
+    }
+
+    static func prewarm() {
+        if spare == nil { spare = make() }
+    }
+
+    /// 미리 띄운 것을 내준다 (없으면 새로). 다음 창을 위해 잠시 뒤 또 하나 만들어 둔다
+    static func take() -> WKWebView {
+        let v = spare ?? make()
+        spare = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { prewarm() }
+        return v
+    }
+}
+
 /// 서식 미리보기 (모든 쪽을 이어서, 쪽 사이에 "2쪽" 구분선. 구분선은 고르기·복사에서 빠짐)
 private struct MarkdownWeb: NSViewRepresentable {
     let pages: [String]
@@ -1046,6 +1077,8 @@ private struct MarkdownWeb: NSViewRepresentable {
         var lastJump: UUID?
         var pendingJump: Int?
         var loaded = false
+        /// 지금 기다리는 페이지 열기. 미리 띄울 때 연 빈 쪽의 완료 알림은 무시한다
+        var navigation: WKNavigation?
         init(_ p: MarkdownWeb) { parent = p }
 
         // 링크는 창 안이 아니라 기본 브라우저로 연다
@@ -1060,6 +1093,7 @@ private struct MarkdownWeb: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard navigation == self.navigation else { return }
             loaded = true
             if let p = pendingJump { pendingJump = nil; scroll(webView, to: p) }
         }
@@ -1079,16 +1113,11 @@ private struct MarkdownWeb: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
-        cfg.websiteDataStore = .nonPersistent()  // 디스크에 캐시를 남기지 않음
-        let ucc = WKUserContentController()
+        let v = WebWarmer.take()
+        let ucc = v.configuration.userContentController  // 웹 화면마다 따로라 여기에 붙여도 다른 창에 안 섞인다
         ucc.addUserScript(WKUserScript(source: Self.tracker, injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true, in: .defaultClient))
         ucc.add(context.coordinator, contentWorld: .defaultClient, name: "page")
-        cfg.userContentController = ucc
-        let v = WKWebView(frame: .zero, configuration: cfg)
-        v.setValue(false, forKey: "drawsBackground")  // 카드 배경이 비치도록
         v.navigationDelegate = context.coordinator
         return v
     }
@@ -1099,7 +1128,7 @@ private struct MarkdownWeb: NSViewRepresentable {
         if c.shown != pages {
             c.shown = pages
             c.loaded = false
-            v.loadHTMLString(MarkdownHTML.pages(pages), baseURL: nil)
+            c.navigation = v.loadHTMLString(MarkdownHTML.pages(pages), baseURL: nil)
         }
         if let j = jump, j.id != c.lastJump {
             c.lastJump = j.id
