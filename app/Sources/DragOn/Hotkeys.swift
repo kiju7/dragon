@@ -214,15 +214,25 @@ enum Selection {
     /// 1) Finder가 맨 앞이면 Finder에서 고른 파일
     /// 2) 클립보드에 복사된 파일
     /// 3) 클립보드의 이미지(스크린샷 등) → 임시 PNG 파일
-    static func current() -> [URL] {
-        let files = finder()
+    static func current() throws -> [URL] {
+        let files = try finder()
         return files.isEmpty ? clipboard() : files
     }
 
+    /// Finder에 고른 파일을 묻지 못했을 때 (대개 "Finder 제어" 허용이 꺼져 있음)
+    struct FinderError: Error {
+        let code: Int
+        var message: String {
+            code == -1743
+                ? "Finder에서 고른 파일을 읽을 권한이 없어요. 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → DragOn 에서 Finder 를 켜 주세요"
+                : "Finder에서 고른 파일을 읽지 못했어요 (오류 \(code))"
+        }
+    }
+
     /// Finder가 맨 앞일 때 Finder에서 고른 파일
-    static func finder() -> [URL] {
+    static func finder() throws -> [URL] {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return [] }
-        return finderSelection()
+        return try finderSelection()
     }
 
     /// 클립보드에 복사된 파일, 없으면 클립보드 이미지(임시 PNG)
@@ -262,7 +272,7 @@ enum Selection {
     }
 
     /// Finder에 고른 파일을 묻는다 (처음 한 번 macOS가 "Finder 제어" 허용을 묻는다)
-    private static func finderSelection() -> [URL] {
+    private static func finderSelection() throws -> [URL] {
         let src = """
         tell application "Finder"
           set out to ""
@@ -273,7 +283,10 @@ enum Selection {
         end tell
         """
         var err: NSDictionary?
-        guard let r = NSAppleScript(source: src)?.executeAndReturnError(&err).stringValue else { return [] }
+        guard let r = NSAppleScript(source: src)?.executeAndReturnError(&err).stringValue else {
+            if let code = err?[NSAppleScript.errorNumber] as? Int { throw FinderError(code: code) }
+            return []
+        }
         return r.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
     }
 

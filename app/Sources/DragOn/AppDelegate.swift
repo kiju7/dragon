@@ -208,7 +208,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .ring(.launcher):
             openRing(.launcher, [], clickMode: true)
         case .ring(let key):
-            let finder = Selection.finder()
+            let finder: [URL]
+            do { finder = try Selection.finder() } catch {
+                toast.show((error as? Selection.FinderError)?.message ?? "\(error)", isError: true)
+                return
+            }
             if !finder.isEmpty { openRing(key, finder, clickMode: true); return }
             if config.hasLauncher { openRing(.launcher, [], clickMode: true); return }
             let clip = Selection.clipboard()
@@ -218,7 +222,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             openRing(key, clip, clickMode: true)
         case .run(let id):
-            let files = Selection.current()
+            let files: [URL]
+            do { files = try Selection.current() } catch {
+                toast.show((error as? Selection.FinderError)?.message ?? "\(error)", isError: true)
+                return
+            }
             guard !files.isEmpty else { toast.show(hint, isError: true); return }
             guard let ext = find(id) else {
                 toast.show("설치되지 않은 확장입니다: \(id)", isError: true)
