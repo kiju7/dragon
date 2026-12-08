@@ -1,0 +1,12 @@
+{
+  "id": "pdf-merge",
+  "name": "PDF 합치기",
+  "version": "0.1.0",
+  "author": "dragon",
+  "description": "끌어온 PDF들을 이름순으로 하나로 합칩니다.",
+  "icon": "doc.on.doc",
+  "accepts": ["pdf"],
+  "permissions": ["pdf", "notify"],
+  "options": {},
+  "apiVersion": 1
+}

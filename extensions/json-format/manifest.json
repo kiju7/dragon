@@ -1,0 +1,24 @@
+{
+  "id": "json-format",
+  "name": "JSON 정리",
+  "version": "0.1.1",
+  "author": "dragon",
+  "description": "JSON 파일을 보기 좋게 줄 맞춤합니다(키는 이름순). 계산은 전부 WASM 안에서 합니다.",
+  "icon": "curlybraces",
+  "accepts": [
+    "json"
+  ],
+  "permissions": [
+    "notify"
+  ],
+  "options": {
+    "indent": 2
+  },
+  "apiVersion": 1,
+  "settings": [
+    {
+      "key": "indent",
+      "label": "들여쓰기 칸 수"
+    }
+  ]
+}

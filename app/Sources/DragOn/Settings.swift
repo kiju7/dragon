@@ -1,0 +1,1220 @@
+import AppKit
+import SwiftUI
+import DragOnCore
+
+final class SettingsModel: ObservableObject {
+    @Published var config: Config
+    @Published var installed: [InstalledExtension] = []
+    @Published var key: RingKey = .shift
+    @Published var registry: [RegistryEntry] = []
+    @Published var status = ""
+    @Published var busy = false
+    /// macOS 단축어 이름 목록 (실행 메뉴 편집 때 불러옴)
+    @Published var shortcuts: [String] = []
+    private var registryBase: URL?
+
+    /// 설정이 바뀌면 앱에 알린다
+    var onChange: ((Config) -> Void)?
+    /// 단축키 입력을 기다리는 중인지 (그동안 앱은 전역 단축키를 끈다)
+    var onRecording: ((Bool) -> Void)?
+    @Published var recording: String?
+    /// 단축키 입력 중 지금 누르고 있는 키 (크게 보여줌)
+    @Published var live = ""
+    /// 방금 지정한 단축키 (잠깐 크게 보여주고 사라짐)
+    @Published var justSet: (action: String, label: String)?
+    private var statusClear: DispatchWorkItem?
+
+    /// 잠깐 보여주는 안내 (3초 뒤 지움)
+    func flash(_ text: String) {
+        status = text
+        statusClear?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.status = "" }
+        statusClear = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+    }
+
+    /// 단축키 대상 이름 (크게 보여줄 때 위에 적음)
+    func actionTitle(_ action: String) -> String {
+        if action == "ring:launcher" { return "실행 메뉴 열기" }
+        return action.hasPrefix("ring:") ? "원형 메뉴 열기" : (ext(action)?.manifest.name ?? action)
+    }
+
+    private var monitor: Any?
+
+    /// 단축키 입력 받기 시작. 글자 키 조합, 수정키 두 개 함께 눌렀다 떼기, 수정키 하나 빠르게 두 번 누르기
+    func startRecording(_ action: String) {
+        stopRecording()
+        recording = action
+        live = ""
+        justSet = nil
+        onRecording?(true)
+        status = ""
+        var held: NSEvent.ModifierFlags = []
+        var typed = false
+        var lastSingle: (flags: NSEvent.ModifierFlags, at: Date)?
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+            guard let self else { return e }
+            if e.type == .flagsChanged {
+                let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
+                self.live = f.isEmpty ? "" : HotkeyCenter.carbon(f).1
+                if f.isEmpty {
+                    if !typed, held.rawValue.nonzeroBitCount >= 2 {
+                        let (mods, label) = HotkeyCenter.carbon(held)
+                        self.finishRecording(action, Hotkey(keyCode: Hotkey.modifierOnly, modifiers: mods, label: label))
+                    } else if !typed, held.rawValue.nonzeroBitCount == 1 {
+                        if let l = lastSingle, l.flags == held,
+                           Date().timeIntervalSince(l.at) < ModifierTap.doubleInterval * 2 {
+                            let (mods, label) = HotkeyCenter.carbon(held)
+                            self.finishRecording(action, Hotkey(keyCode: Hotkey.doubleTap, modifiers: mods, label: "\(label) 두 번"))
+                        } else {
+                            lastSingle = (held, Date())
+                            self.live = HotkeyCenter.carbon(held).1 + " …한 번 더"
+                        }
+                    } else {
+                        lastSingle = nil
+                    }
+                    held = []; typed = false
+                } else {
+                    held.formUnion(f)
+                }
+                return e
+            }
+            typed = true
+            if e.keyCode == 53 { self.stopRecording(); return nil }  // Esc
+            guard let key = HotkeyCenter.hotkey(from: e) else {
+                self.live = "⌘ ⌃ ⌥ 와 함께 눌러 주세요"
+                return nil
+            }
+            self.finishRecording(action, key)
+            return nil
+        }
+    }
+
+    private func finishRecording(_ action: String, _ key: Hotkey) {
+        setHotkey(action, key)
+        stopRecording()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { justSet = (action, key.label) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            withAnimation(.easeOut(duration: 0.2)) { if self?.justSet?.label == key.label { self?.justSet = nil } }
+        }
+    }
+
+    func stopRecording() {
+        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        live = ""
+        if recording != nil {
+            withAnimation(.easeOut(duration: 0.15)) { recording = nil }
+            onRecording?(false)
+        }
+    }
+
+    /// 확장 옵션 값 (사용자가 바꿨으면 그 값, 아니면 manifest 기본값)
+    func option(_ ext: InstalledExtension, _ key: String) -> JSONValue? {
+        config.options[ext.id]?[key] ?? ext.manifest.defaultOption(key)
+    }
+
+    /// 옵션 바꾸기. 기본값과 같으면 사용자 값에서 뺀다
+    func setOption(_ ext: InstalledExtension, _ key: String, _ value: JSONValue) {
+        var o = config.options[ext.id] ?? [:]
+        o[key] = value == ext.manifest.defaultOption(key) ? nil : value
+        config.options[ext.id] = o.isEmpty ? nil : o
+        save()
+    }
+
+    /// 원형 메뉴의 기본 칸(세부 동작을 고르지 않았을 때) 이 쓸 동작. "" 이면 확장의 기본
+    func setDefaultAction(_ ext: InstalledExtension, _ id: String) {
+        var o = config.options[ext.id] ?? [:]
+        o["action"] = id.isEmpty ? nil : .string(id)
+        config.options[ext.id] = o.isEmpty ? nil : o
+        save()
+    }
+
+    /// 확장이 받는 확장자 (사용자가 바꿨으면 그 값)
+    func accepts(for ext: InstalledExtension) -> [String] {
+        config.accepts[ext.id] ?? ext.manifest.accepts
+    }
+
+    /// 받는 확장자 바꾸기. nil 이거나 기본값과 같으면 기본값으로 되돌린다
+    func setAccepts(_ ext: InstalledExtension, _ items: [String]?) {
+        let list = items.map(Config.normalizeAccepts)
+        config.accepts[ext.id] = (list == nil || list == ext.manifest.accepts) ? nil : list
+        save()
+    }
+
+    func setHotkey(_ action: String, _ key: Hotkey?) {
+        if let key, let owner = config.hotkeyOwner(of: key, except: action) {
+            config.hotkeys[owner] = nil  // 같은 키를 쓰던 다른 동작에서 뺀다
+        }
+        config.hotkeys[action] = key
+        save()
+        if key == nil { flash("\(actionTitle(action)) 단축키를 지웠습니다") }
+    }
+
+    init(config: Config) {
+        self.config = config
+        reloadInstalled()
+    }
+
+    func reloadInstalled() { installed = Library.installed() }
+
+    func ext(_ id: String) -> InstalledExtension? { installed.first { $0.id == id } }
+
+    func assign(_ slot: Int, _ id: String) {
+        config.set(key, slot: slot, to: id)
+        save()
+    }
+
+    func addSlot() { if config.addSlot(key) { save() } }
+
+    /// 칸 줄이기: at 이 없으면 뒤에서부터 빈 칸을, 빈 칸이 없으면 마지막 칸을 없앤다
+    func removeSlot(at i: Int? = nil) {
+        let s = config.slots(for: key)
+        let target = i ?? s.lastIndex(of: "") ?? s.count - 1
+        if config.removeSlot(key, at: target) { save() }
+    }
+
+    /// 끌어 놓기 처리. payload: "slot:<번호>" (다른 칸에서 옴) 또는 "item:<SlotItem.raw>" (목록에서 옴)
+    /// to 가 nil 이면 가운데에 놓은 것 = 그 칸 비우기
+    @discardableResult
+    func drop(_ payload: String, to slot: Int?) -> Bool {
+        if payload.hasPrefix("slot:"), let from = Int(payload.dropFirst(5)) {
+            if let slot { config.swap(key, from, slot) } else { config.set(key, slot: from, to: "") }
+        } else if payload.hasPrefix("item:"), let slot {
+            let id = String(payload.dropFirst(5))
+            // 같은 메뉴에 이미 있으면 그 칸과 자리를 바꾼다 (같은 것이 두 칸에 생기지 않게)
+            if let old = config.slots(for: key).firstIndex(of: id) { config.swap(key, old, slot) }
+            else { config.set(key, slot: slot, to: id) }
+        } else {
+            return false
+        }
+        save()
+        return true
+    }
+
+    /// 빈 칸 (to 가 있으면 그 칸, 없으면 첫 빈 칸. 빈 칸이 없으면 칸을 하나 늘림)
+    private func freeSlot(_ to: Int?) -> Int? {
+        if let to { return to }
+        if let i = config.slots(for: key).firstIndex(of: "") { return i }
+        return config.addSlot(key) ? config.slots(for: key).count - 1 : nil
+    }
+
+    /// 칸에 넣기 (to 가 없으면 빈 칸에). 자리가 없으면 안내
+    func place(_ item: SlotItem, at to: Int? = nil) {
+        guard let i = freeSlot(to) else { flash("빈 칸이 없습니다 (최대 \(Config.maxSlots)칸)"); return }
+        drop("item:" + item.raw, to: i)
+    }
+
+    /// 앱 고르기 창을 띄워 칸에 넣는다
+    func pickApp(into slot: Int? = nil) {
+        let panel = NSOpenPanel()
+        panel.title = "실행 메뉴에 넣을 앱"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = slot == nil
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { place(.app(url.path), at: slot) }
+    }
+
+    func loadShortcuts() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let list = Shortcuts.list()
+            DispatchQueue.main.async { self.shortcuts = list }
+        }
+    }
+
+    func save() {
+        do { try config.save(); onChange?(config) } catch { status = "저장 실패: \(error)" }
+    }
+
+    @MainActor
+    func loadRegistry() async {
+        busy = true; defer { busy = false }
+        status = "목록 불러오는 중…"
+        do {
+            let (index, base) = try await Registry.fetch(config.registryURL)
+            registry = index.extensions
+            registryBase = base
+            status = "확장 \(index.extensions.count)개"
+            save()
+        } catch {
+            status = "불러오기 실패: \(error.localizedDescription)"
+        }
+    }
+
+    /// 스크립트 확장은 설치 전에 무엇을 하는지 보여주고 동의를 받는다
+    @MainActor
+    func confirmInstall(_ m: Manifest) -> Bool {
+        let items = m.consentItems
+        guard !items.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "\(m.name) 설치"
+        alert.informativeText = items.map { "• " + $0 }.joined(separator: "\n")
+            + "\n\n만든 사람: \(m.author)"
+        alert.addButton(withTitle: "설치")
+        alert.addButton(withTitle: "취소")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    @MainActor
+    func install(_ entry: RegistryEntry) async {
+        guard let base = registryBase, confirmInstall(entry.manifest) else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await Registry.install(entry, indexURL: base)
+            reloadInstalled()
+            status = "설치 완료: \(entry.manifest.name)"
+            onChange?(config)
+        } catch {
+            status = "설치 실패: \(error.localizedDescription)"
+        }
+    }
+
+    func uninstall(_ id: String) {
+        try? Library.uninstall(id)
+        config.accepts[id] = nil
+        config.hotkeys[id] = nil
+        for k in RingKey.allCases {
+            for (i, s) in config.slots(for: k).enumerated() where s == id { config.set(k, slot: i, to: "") }
+        }
+        reloadInstalled()
+        save()
+    }
+}
+
+/// 설정 창. 맥 설정 창처럼 위쪽 가운데에 탭(아이콘 + 이름)을 두고, 아래는 유리 위의 카드 한 장
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @State private var tab: Tab = Tab(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_TAB"] ?? "") ?? .ring
+
+    enum Tab: String, CaseIterable {
+        case ring = "원형 메뉴", hotkey = "단축키", access = "권한", store = "확장 둘러보기"
+        var icon: String {
+            switch self {
+            case .ring: return "circle.circle"
+            case .hotkey: return "command"
+            case .access: return "lock.shield"
+            case .store: return "square.grid.2x2"
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 제목 막대 자리: 신호등 버튼 오른쪽에 탭
+            ZStack {
+                WindowDragArea()
+                GlassGroup(spacing: 6) {
+                    HStack(spacing: 4) {
+                        ForEach(Tab.allCases, id: \.self) { t in tabButton(t) }
+                    }
+                    .padding(4)
+                    .glassCapsule()
+                }
+            }
+            .frame(height: 64)
+            .padding(.top, 6)
+
+            Group {
+                switch tab {
+                case .ring: RingEditor(model: model)
+                case .hotkey: HotkeyEditor(model: model)
+                case .access: AccessView()
+                case .store: StoreView(model: model)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.10)))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+        }
+        .frame(minWidth: 760, minHeight: 580)
+        .overlay { HotkeyCapture(model: model) }
+        .tint(Brand.color)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func tabButton(_ t: Tab) -> some View {
+        let on = tab == t
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) { tab = t }
+        } label: {
+            Label(t.rawValue, systemImage: t.icon)
+                .font(.system(size: 12.5, weight: on ? .semibold : .medium))
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.75))
+                .background(Capsule().fill(on ? Brand.color : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+}
+
+/// 빈 제목 막대 자리를 끌어서 창을 옮기고, 두 번 누르면 확대/축소
+private struct WindowDragArea: NSViewRepresentable {
+    final class V: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with e: NSEvent) {
+            if e.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: e) }
+        }
+    }
+    func makeNSView(context: Context) -> NSView { V() }
+    func updateNSView(_ v: NSView, context: Context) {}
+}
+
+/// 원형 메뉴 설정. 칸 클릭: (확장 있음) 단축키 설정·비우기 / (빈 칸) 확장 고르기.
+/// 칸끼리 끌어서 자리 바꾸기, 오른쪽 목록에서 칸으로 끌어 넣기, 가운데에 놓으면 비우기.
+/// 가운데를 누르면 원형 메뉴를 여는 단축키를 바꾼다.
+///
+/// 끌기는 시스템 끌어 놓기 대신 이 화면 안에서 직접 처리한다 (놓는 즉시 바뀌고, 움직임이 부드럽게)
+struct RingEditor: View {
+    @ObservedObject var model: SettingsModel
+    @State private var drag: Drag?
+    @State private var ringFrame: CGRect = .zero
+    @State private var editing: String?  // 받는 확장자를 고치는 중인 확장 id
+
+    struct Drag {
+        /// item: 목록에서 끌어 온 칸 값 (SlotItem.raw)
+        enum Source: Equatable { case slot(Int), item(String) }
+        var source: Source
+        var icon: String
+        var name: String
+        var location: CGPoint
+        var target: Target?
+    }
+    enum Target: Equatable { case slot(Int), center }
+
+    static let space = "ringEditor"
+    /// 칸이 많으면(7~8칸) 원을 넓히고 칸을 조금 작게 해서 겹치지 않게
+    private var crowded: Bool { slots.count > 6 }
+    private var radius: CGFloat { crowded ? 138 : 122 }
+    private var slotSize: CGSize { crowded ? CGSize(width: 80, height: 60) : CGSize(width: 84, height: 64) }
+    private var slots: [String] { model.config.slots(for: model.key) }
+    private var launcher: Bool { model.key == .launcher }
+    /// 가운데를 눌러 바꾸는 단축키
+    private var ringAction: String { "ring:\(model.key.rawValue)" }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 22) {
+            // 원형은 왼쪽 영역의 위아래·좌우 가운데
+            VStack(spacing: 14) {
+                ringPicker
+                Spacer(minLength: 0)
+                ring
+                slotStepper
+                Spacer(minLength: 0)
+            }
+            .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+
+            Group {
+                if launcher { launcherList } else { extensionList }
+            }
+            .frame(width: 330)
+        }
+        .coordinateSpace(name: Self.space)
+        .overlay(alignment: .topLeading) { dragChip }
+        .onDisappear { model.stopRecording() }
+    }
+
+    // MARK: 원형
+
+    /// 파일 메뉴 / 실행 메뉴 전환
+    private var ringPicker: some View {
+        HStack(spacing: 2) {
+            ForEach([RingKey.shift, .launcher], id: \.self) { k in
+                let on = model.key == k
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.key = k }
+                    if k == .launcher, model.shortcuts.isEmpty { model.loadShortcuts() }
+                } label: {
+                    Label(k == .launcher ? "실행 메뉴" : "파일 메뉴",
+                          systemImage: k == .launcher ? "sparkles" : "doc.on.doc")
+                        .font(.system(size: 12, weight: on ? .semibold : .medium))
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .foregroundStyle(on ? Color.white : Color.white.opacity(0.7))
+                        .background(Capsule().fill(on ? Brand.color : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+            }
+        }
+        .padding(3)
+        .glassCapsule()
+        .help(launcher ? "파일 없이 단축키로 여는 메뉴: 앱·단축어 실행" : "파일을 끌거나 고르고 여는 메뉴")
+    }
+
+    private var ring: some View {
+        ZStack {
+            Circle().fill(Color.white.opacity(0.05)).frame(width: crowded ? 392 : 350, height: crowded ? 392 : 350)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.08)))
+            center
+            ForEach(0..<slots.count, id: \.self) { i in
+                slotView(i, slots[i]).offset(offset(i))
+            }
+        }
+        .frame(width: 400, height: 400)
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { ringFrame = g.frame(in: .named(Self.space)) }
+                .onChange(of: g.frame(in: .named(Self.space))) { _, f in ringFrame = f }
+        })
+    }
+
+    /// 칸 수 조절: − 4칸 +
+    private var slotStepper: some View {
+        let n = slots.count
+        let spring = Animation.spring(response: 0.35, dampingFraction: 0.8)
+        return HStack(spacing: 2) {
+            Button { withAnimation(spring) { model.removeSlot() } } label: {
+                Image(systemName: "minus").frame(width: 30, height: 26).contentShape(Rectangle())
+            }
+            .disabled(n <= Config.minSlots)
+            Text("\(n)칸").font(.system(size: 12, weight: .semibold)).monospacedDigit().frame(width: 40)
+            Button { withAnimation(spring) { model.addSlot() } } label: {
+                Image(systemName: "plus").frame(width: 30, height: 26).contentShape(Rectangle())
+            }
+            .disabled(n >= Config.maxSlots)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .glassCapsule()
+        .help("원형 메뉴 칸 수 (\(Config.minSlots)~\(Config.maxSlots)칸)")
+    }
+
+    private func offset(_ i: Int) -> CGSize {
+        let a = Double(i) / Double(slots.count) * 2 * .pi
+        return CGSize(width: radius * sin(a), height: -radius * cos(a))
+    }
+
+    private var center: some View {
+        let recording = model.recording == ringAction
+        let hot = drag?.target == .center
+        let own = model.config.hotkeys[ringAction]?.label
+        let shared = model.config.hotkeys["ring:shift"]?.label
+        return VStack(spacing: 3) {
+            if hot {
+                Image(systemName: "tray.and.arrow.up").font(.system(size: 16))
+                Text("놓으면 비우기").font(.system(size: 10, weight: .semibold))
+            } else if recording {
+                Text("키를 누르세요").font(.system(size: 11, weight: .semibold))
+                Text("Esc 취소").font(.system(size: 9)).foregroundStyle(.secondary)
+            } else if launcher {
+                Text("실행 메뉴").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(own ?? shared ?? "단축키 없음").font(.system(size: 12, weight: .semibold))
+                if own == nil, shared != nil {
+                    Text("파일 안 골랐을 때").font(.system(size: 8.5)).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("원형 메뉴").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(shared ?? "단축키 없음")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+        }
+        .frame(width: 104, height: 104)
+        .background(Circle().fill(hot || recording ? Brand.color.opacity(0.35) : Color.black.opacity(0.35)))
+        .overlay(Circle().strokeBorder(Brand.color, lineWidth: hot || recording ? 2 : 0))
+        .contentShape(Circle())
+        .onTapGesture { recording ? model.stopRecording() : model.startRecording(ringAction) }
+        .help(launcher ? "실행 메뉴만 여는 단축키 따로 정하기 (없으면 원형 메뉴 단축키를 파일 없이 눌렀을 때 열림)"
+                       : "원형 메뉴를 여는 단축키 바꾸기 (파일을 끌면서 ⇧ 를 눌러도 열림)")
+        .animation(.easeOut(duration: 0.15), value: hot)
+    }
+
+    private func slotView(_ i: Int, _ id: String) -> some View {
+        let item = SlotItem(id)
+        let ext = model.ext(id)
+        let filled = item != .empty
+        let hot = drag?.target == .slot(i)
+        let lifted = drag?.source == .slot(i)
+        let recording = ext != nil && model.recording == id
+        return VStack(spacing: 3) {
+            SlotIcon(item: item, ext: ext, size: 18)
+            Text(SlotLook.name(item, ext)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            if recording {
+                Text("키 입력…").font(.system(size: 9, weight: .semibold)).foregroundStyle(Brand.color)
+            } else if let ext, let k = model.config.hotkeys[ext.id] {
+                Text(k.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(width: slotSize.width, height: slotSize.height)
+        .opacity(!filled ? 0.45 : (lifted ? 0.25 : 1))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(hot ? Brand.color.opacity(0.45) : Color.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(hot || recording ? Brand.color : Color.white.opacity(0.08), lineWidth: hot || recording ? 2 : 1))
+        .scaleEffect(hot ? 1.08 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hot)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { slotMenu(i, item, ext) }
+        .gesture(dragGesture(filled ? .slot(i) : nil, icon: SlotLook.symbol(item, ext), name: SlotLook.name(item, ext)))
+        // Finder에서 앱(.app)을 끌어다 놓으면 그 칸에 넣는다
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard let p = providers.first else { return false }
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.pathExtension == "app" else { return }
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.app(url.path), at: i) }
+                }
+            }
+            return true
+        }
+    }
+
+    private func slotMenu(_ i: Int, _ item: SlotItem, _ ext: InstalledExtension?) {
+        let menu = NSMenu()
+        func add(_ title: String, _ symbol: String? = nil, _ run: @escaping () -> Void) {
+            let mi = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
+            let target = MenuAction(run)
+            mi.target = target
+            mi.representedObject = target
+            if let symbol { mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            menu.addItem(mi)
+        }
+        func header(_ title: String) {
+            let h = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            menu.addItem(h)
+        }
+        if item != .empty {
+            if let ext {
+                let label = model.config.hotkeys[ext.id]?.label
+                add(label.map { "단축키 바꾸기 (지금 \($0))" } ?? "단축키 설정", "keyboard") { model.startRecording(ext.id) }
+                if label != nil { add("단축키 지우기", "xmark.circle") { model.setHotkey(ext.id, nil) } }
+                menu.addItem(.separator())
+            }
+            add("비우기", "minus.circle") { withAnimation(.easeOut(duration: 0.2)) { model.assign(i, "") } }
+        } else {
+            if !launcher {
+                header("이 칸에 넣을 확장")
+                for e in model.installed {
+                    let already = slots.contains(e.id)
+                    add(e.manifest.name + (already ? "  (다른 칸에서 옮김)" : ""), e.manifest.icon) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { _ = model.drop("item:\(e.id)", to: i) }
+                    }
+                }
+                if model.installed.isEmpty { add("설치된 확장이 없습니다") {} }
+                menu.addItem(.separator())
+            }
+            add("앱 고르기…", "app") { model.pickApp(into: i) }
+            // 단축어는 하위 메뉴로 (목록을 그때 읽음)
+            let sub = NSMenu()
+            let list = Shortcuts.list()
+            for name in list {
+                let mi = NSMenuItem(title: name, action: #selector(MenuAction.fire), keyEquivalent: "")
+                let target = MenuAction {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.shortcut(name), at: i) }
+                }
+                mi.target = target
+                mi.representedObject = target
+                sub.addItem(mi)
+            }
+            if list.isEmpty { sub.addItem(withTitle: "단축어가 없습니다", action: nil, keyEquivalent: "") }
+            let si = NSMenuItem(title: "단축어", action: nil, keyEquivalent: "")
+            si.image = NSImage(systemSymbolName: "square.2.layers.3d.fill", accessibilityDescription: nil)
+            si.submenu = sub
+            menu.addItem(si)
+        }
+        if slots.count > Config.minSlots {
+            menu.addItem(.separator())
+            add("칸 없애기", "trash") {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.removeSlot(at: i) }
+            }
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    // MARK: 끌기
+
+    private func dragGesture(_ source: Drag.Source?, icon: String?, name: String?) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+            .onChanged { v in
+                guard let source else { return }
+                let t = target(at: v.location, from: source)
+                if drag == nil {
+                    drag = Drag(source: source, icon: icon ?? "plus", name: name ?? "", location: v.location, target: t)
+                } else {
+                    drag?.location = v.location
+                    drag?.target = t
+                }
+            }
+            .onEnded { _ in
+                guard let d = drag else { return }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    switch (d.source, d.target) {
+                    case (.slot(let from), .slot(let to)): _ = model.drop("slot:\(from)", to: to)
+                    case (.slot(let from), .center): _ = model.drop("slot:\(from)", to: nil)
+                    case (.item(let raw), .slot(let to)): _ = model.drop("item:\(raw)", to: to)
+                    default: break
+                    }
+                    drag = nil
+                }
+            }
+    }
+
+    private func target(at p: CGPoint, from source: Drag.Source) -> Target? {
+        let c = CGPoint(x: ringFrame.midX, y: ringFrame.midY)
+        if case .slot = source, hypot(p.x - c.x, p.y - c.y) < 54 { return .center }
+        for i in slots.indices {
+            let o = offset(i)
+            if hypot(p.x - (c.x + o.width), p.y - (c.y + o.height)) < (crowded ? 40 : 46) {
+                if source == .slot(i) { return nil }
+                return .slot(i)
+            }
+        }
+        return nil
+    }
+
+    @ViewBuilder private var dragChip: some View {
+        if let d = drag {
+            HStack(spacing: 6) {
+                Image(systemName: d.icon)
+                Text(d.name).font(.system(size: 12, weight: .semibold))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .foregroundStyle(.white)
+            .glassCapsule()
+            .background(Capsule().fill(Brand.color.opacity(d.target == nil ? 0.55 : 0.9)))
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+            .scaleEffect(d.target == nil ? 1 : 1.06)
+            .fixedSize()
+            .position(d.location)
+            .allowsHitTesting(false)
+            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+        }
+    }
+
+    // MARK: 설치된 확장
+
+    private var extensionList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("설치된 확장").font(.headline)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(model.installed) { e in extensionRow(e) }
+                }
+                .padding(6)
+            }
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if !model.status.isEmpty {
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: 실행 메뉴 목록 (앱 추가 + 단축어)
+
+    private var launcherList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("단축어").font(.headline)
+                Spacer()
+                Button { model.loadShortcuts() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("단축어 목록 새로 읽기")
+            }
+            ScrollView {
+                VStack(spacing: 6) {
+                    // 앱 추가: 고르기 창 (Finder에서 .app 을 칸에 바로 끌어 놓아도 됨)
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.pickApp() } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.app").font(.system(size: 15)).frame(width: 24)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("앱 추가…").font(.system(size: 12.5, weight: .semibold))
+                                Text("Finder에서 앱을 칸에 끌어다 놓아도 돼요").font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Brand.color.opacity(0.22)))
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    ForEach(model.shortcuts, id: \.self) { name in shortcutRow(name) }
+                    if model.shortcuts.isEmpty {
+                        Text("단축어 앱에서 만든 단축어가 여기 보여요").font(.caption).foregroundStyle(.secondary).padding(8)
+                    }
+                }
+                .padding(6)
+            }
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text("칸으로 끌어 넣거나 눌러서 빈 칸에 넣어요. 파일을 고르고 열면 그 파일을 앱으로 열거나 단축어 입력으로 넘겨요.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !model.status.isEmpty {
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { if model.shortcuts.isEmpty { model.loadShortcuts() } }
+    }
+
+    private func shortcutRow(_ name: String) -> some View {
+        let raw = SlotItem.shortcut(name).raw
+        let inRing = slots.contains(raw)
+        return HStack(spacing: 10) {
+            Image(systemName: "square.2.layers.3d.fill").font(.system(size: 14)).frame(width: 24)
+                .foregroundStyle(LinearGradient(colors: [.pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Text(name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 4)
+            if inRing {
+                Image(systemName: "circle.circle.fill").font(.system(size: 11)).foregroundStyle(Brand.color)
+                    .help("실행 메뉴에 들어 있음")
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .opacity(drag?.source == .item(raw) ? 0.4 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture {
+            guard !inRing else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.shortcut(name)) }
+        }
+        .gesture(dragGesture(.item(raw), icon: "square.2.layers.3d.fill", name: name))
+    }
+
+    private func extensionRow(_ e: InstalledExtension) -> some View {
+        let inRing = slots.contains(e.id)
+        let lifted = drag?.source == .item(e.id)
+        let open = editing == e.id
+        return HStack(spacing: 10) {
+            Image(systemName: e.manifest.icon).font(.system(size: 15)).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(e.manifest.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(e.manifest.kind.label).font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 4)
+            if inRing {
+                Image(systemName: "circle.circle.fill").font(.system(size: 11)).foregroundStyle(Brand.color)
+                    .help("원형 메뉴에 들어 있음")
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(open ? Brand.color.opacity(0.25) : Color.white.opacity(0.05)))
+        .opacity(lifted ? 0.4 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture { editing = open ? nil : e.id }
+        .gesture(dragGesture(.item(e.id), icon: e.manifest.icon, name: e.manifest.name))
+        .popover(isPresented: Binding(get: { editing == e.id }, set: { if !$0 { editing = nil } }),
+                 arrowEdge: .leading) {
+            AcceptsEditor(model: model, ext: e)
+        }
+    }
+}
+
+/// 칸 아이콘: 앱이면 앱 아이콘, 아니면 SF 기호
+struct SlotIcon: View {
+    let item: SlotItem
+    let ext: InstalledExtension?
+    var size: CGFloat = 18
+
+    var body: some View {
+        if let img = SlotLook.image(item) {
+            Image(nsImage: img).resizable().interpolation(.high).frame(width: size + 8, height: size + 8)
+        } else {
+            Image(systemName: SlotLook.symbol(item, ext)).font(.system(size: size))
+        }
+    }
+}
+
+/// 확장이 받는 파일 형식(확장자) 보기·고치기
+struct AcceptsEditor: View {
+    @ObservedObject var model: SettingsModel
+    let ext: InstalledExtension
+    @State private var input = ""
+
+    private var items: [String] { model.accepts(for: ext) }
+    private var changed: Bool { model.config.accepts[ext.id] != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: ext.manifest.icon).font(.system(size: 18))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ext.manifest.name).font(.headline)
+                    Text("\(ext.manifest.version) · \(ext.manifest.kind.label) · \(ext.manifest.author)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Text(ext.manifest.description).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            // 모든 확장 공통: 세부 동작이 있으면 기본 동작, 그다음 옵션들
+            if let actions = ext.manifest.actions, !actions.isEmpty {
+                HStack {
+                    Text("기본 동작").font(.subheadline.bold())
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { if case .string(let v)? = model.config.options[ext.id]?["action"] { return v }; return "" },
+                        set: { model.setDefaultAction(ext, $0) })) {
+                        Text("기본").tag("")
+                        ForEach(actions, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+            }
+            if !ext.manifest.optionKeys.isEmpty {
+                ForEach(ext.manifest.optionKeys, id: \.self) { k in settingRow(ext.manifest.setting(for: k)) }
+            }
+            if ext.manifest.actions?.isEmpty == false || !ext.manifest.optionKeys.isEmpty {
+                Divider()
+            }
+            HStack {
+                Text("받는 파일").font(.subheadline.bold())
+                if changed { Text("바꿈").font(.caption2).foregroundStyle(Brand.color) }
+                Spacer()
+                if changed {
+                    Button("기본값으로") { model.setAccepts(ext, nil) }.buttonStyle(.link).font(.caption)
+                }
+            }
+            FlowLayout(spacing: 6, width: Self.width - 32) {
+                ForEach(items, id: \.self) { a in
+                    HStack(spacing: 4) {
+                        Text(a == "*" ? "모든 파일" : "." + a).font(.system(size: 11.5, weight: .medium))
+                        Button {
+                            model.setAccepts(ext, items.filter { $0 != a })
+                        } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                }
+                if items.isEmpty { Text("없음 (아무 파일도 받지 않음)").font(.caption).foregroundStyle(.secondary) }
+            }
+            HStack {
+                TextField("추가 (예: pdf, png · 모두는 *)", text: $input)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("추가", action: add).disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Divider()
+            Button(role: .destructive) { model.uninstall(ext.id) } label: {
+                Label("확장 삭제", systemImage: "trash")
+            }
+            .buttonStyle(.borderless).foregroundStyle(.red).font(.caption)
+        }
+        // 너비를 못 박고 높이는 내용대로 한 번에 정한다 → 작은 창이 뜰 때 크기가 출렁이지 않음
+        .padding(16)
+        .frame(width: Self.width, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .transaction { $0.animation = nil }
+    }
+
+    static let width: CGFloat = 360
+
+    @ViewBuilder private func settingRow(_ st: Manifest.Setting) -> some View {
+        let value = model.option(ext, st.key)
+        HStack {
+            Text(st.label).font(.subheadline).lineLimit(1)
+            Spacer(minLength: 8)
+            if let choices = st.choices {
+                Picker("", selection: Binding(
+                    get: { if case .string(let v)? = value { return v }; return choices.first?.value ?? "" },
+                    set: { model.setOption(ext, st.key, .string($0)) })) {
+                    ForEach(choices, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            } else if case .bool(let b)? = value {
+                Toggle("", isOn: Binding(get: { b }, set: { model.setOption(ext, st.key, .bool($0)) }))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            } else {
+                TextField("", text: Binding(
+                    get: {
+                        switch value {
+                        case .string(let v)?: return v
+                        case .number(let n)?: return n == n.rounded() ? String(Int(n)) : String(n)
+                        default: return ""
+                        }
+                    },
+                    set: { t in
+                        if case .number? = ext.manifest.defaultOption(st.key), let n = Double(t) {
+                            model.setOption(ext, st.key, .number(n))
+                        } else {
+                            model.setOption(ext, st.key, .string(t))
+                        }
+                    }))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+            }
+        }
+    }
+
+    private func add() {
+        let new = input.split(whereSeparator: { ",; ".contains($0) }).map(String.init)
+        model.setAccepts(ext, items + new)
+        input = ""
+    }
+}
+
+/// 칩을 줄바꿈하며 늘어놓는 배치
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    /// 너비 제안이 없을 때 쓸 폭 (작은 창처럼 크기를 미리 알아야 할 때)
+    var width: CGFloat? = nil
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? width ?? 300
+        let rows = arrange(w, subviews)
+        return CGSize(width: w,
+                      height: rows.last.map { $0.y + $0.height } ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(bounds.width, subviews) {
+            for (i, x) in zip(row.items, row.xs) {
+                subviews[i].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + row.y), proposal: .unspecified)
+            }
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var xs: [CGFloat] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ maxWidth: CGFloat, _ subviews: Subviews) -> [Row] {
+        var rows: [Row] = [Row()]
+        for (i, v) in subviews.enumerated() {
+            let s = v.sizeThatFits(.unspecified)
+            if rows[rows.count - 1].width + s.width > maxWidth, !rows[rows.count - 1].items.isEmpty {
+                let last = rows[rows.count - 1]
+                rows.append(Row(y: last.y + last.height + spacing))
+            }
+            var r = rows[rows.count - 1]
+            r.xs.append(r.width)
+            r.items.append(i)
+            r.width += s.width + spacing
+            r.height = max(r.height, s.height)
+            rows[rows.count - 1] = r
+        }
+        return rows
+    }
+}
+
+/// 전역 단축키 설정. Finder에서 파일을 고른 뒤 누르면 실행된다
+struct HotkeyEditor: View {
+    @ObservedObject var model: SettingsModel
+
+    private var rows: [(action: String, title: String, icon: String)] {
+        [("ring:shift", "원형 메뉴 열기 (파일 안 골랐으면 실행 메뉴)", "circle.circle"),
+         ("ring:launcher", "실행 메뉴 열기", "sparkles")]
+            + model.installed.map { ($0.id, $0.manifest.name, $0.manifest.icon) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(rows, id: \.action) { row in rowView(row.action, row.title, row.icon) }
+                }
+                .padding(6)
+            }
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if !model.status.isEmpty {
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onDisappear { model.stopRecording() }
+    }
+
+    private func rowView(_ action: String, _ title: String, _ icon: String) -> some View {
+        let key = model.config.hotkeys[action]
+        let recording = model.recording == action
+        return HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 15)).frame(width: 24)
+            Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            // 단축키 칩 (누르면 새로 입력)
+            Button { model.startRecording(action) } label: {
+                Text(recording ? "입력 중…" : (key?.label ?? "지정 안 함"))
+                    .font(.system(size: 12, weight: key == nil ? .regular : .semibold, design: .rounded))
+                    .foregroundStyle(key == nil && !recording ? Color.secondary : Color.primary)
+                    .frame(width: 128, height: 26)
+                    .background(Capsule().fill(recording ? Brand.color.opacity(0.45)
+                                               : (key == nil ? Color.white.opacity(0.04) : Color.white.opacity(0.12))))
+                    .overlay(Capsule().strokeBorder(key == nil ? Color.white.opacity(0.12) : Color.clear,
+                                                    style: StrokeStyle(lineWidth: 1, dash: key == nil ? [3, 3] : [])))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("눌러서 단축키 입력")
+            // 지우기 자리는 항상 비워 두어 칩 줄이 맞게
+            Button { model.setHotkey(action, nil) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .opacity(key == nil ? 0 : 1)
+            .disabled(key == nil)
+            .help("단축키 지우기")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+}
+
+/// 단축키를 입력받는 동안 창 위에 크게 보여주는 판
+struct HotkeyCapture: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        let action = model.recording ?? model.justSet?.action
+        if let action {
+            let done = model.justSet != nil && model.recording == nil
+            ZStack {
+                Color.black.opacity(0.35)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.stopRecording() }
+                VStack(spacing: 14) {
+                    Text(model.actionTitle(action)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text(done ? model.justSet!.label : (model.live.isEmpty ? "단축키를 누르세요" : model.live))
+                        .font(.system(size: done || !model.live.isEmpty ? 44 : 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(done ? Brand.color : Color.primary)
+                        .contentTransition(.numericText())
+                        .animation(.snappy(duration: 0.15), value: model.live)
+                        .frame(minWidth: 280, minHeight: 60)
+                    if done {
+                        Label("지정됨", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.green)
+                    } else {
+                        Text("Esc 취소").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 36).padding(.vertical, 28)
+                .glassRounded(28)
+                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(0.35)))
+                .shadow(color: .black.opacity(0.4), radius: 24, y: 8)
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
+            }
+            .transition(.opacity)
+        }
+    }
+}
+
+/// 공유 저장소(GitHub)의 확장 목록
+struct StoreView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                TextField("index.json 주소", text: $model.config.registryURL)
+                    .textFieldStyle(.roundedBorder)
+                Button("불러오기") { Task { await model.loadRegistry() } }
+                    .disabled(model.busy)
+            }
+            List(model.registry) { entry in
+                let installed = model.ext(entry.id)
+                HStack(alignment: .top) {
+                    Image(systemName: entry.manifest.icon).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(entry.manifest.name)  ").bold()
+                            + Text("\(entry.manifest.version) · \(entry.manifest.kind.label) · \(entry.manifest.author) · \(max(1, entry.size / 1024)) KB")
+                            .foregroundColor(.secondary)
+                        Text(entry.manifest.description).font(.caption).foregroundStyle(.secondary)
+                        Text("권한: " + (entry.manifest.permissions.isEmpty ? "없음" : entry.manifest.permissions.joined(separator: ", ")))
+                            .font(.caption2).foregroundStyle(.tertiary)
+                        if entry.manifest.kind != .wasm {
+                            Text("⚠ 스크립트 확장: 설치 전에 내용을 확인하세요")
+                                .font(.caption2).foregroundStyle(.orange)
+                        }
+                        if let src = entry.source, let url = URL(string: src) {
+                            Link("소스 보기", destination: url).font(.caption2)
+                        }
+                    }
+                    Spacer()
+                    if installed?.manifest.version == entry.manifest.version {
+                        Text("설치됨").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button(installed == nil ? "설치" : "업데이트") {
+                            Task { await model.install(entry) }
+                        }
+                        .disabled(model.busy)
+                    }
+                }
+            }
+            .glassList()
+            Text(model.status).font(.caption).foregroundStyle(.secondary)
+        }
+        .task { if model.registry.isEmpty { await model.loadRegistry() } }
+    }
+}
+
+private extension View {
+    /// 목록 배경을 비워서 뒤의 유리·카드가 보이게, 테두리는 둥글게
+    func glassList() -> some View {
+        self.scrollContentBackground(.hidden)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// macOS 권한 안내. 앱이 직접 켤 수는 없어서, 상태를 보여주고 시스템 설정의 그 자리를 열어 준다
+struct AccessView: View {
+    @State private var fullDisk = AccessView.hasFullDiskAccess()
+
+    /// 전체 디스크 접근이 켜져 있는지: 그 권한이 있어야만 읽히는 파일을 열어 본다
+    static func hasFullDiskAccess() -> Bool {
+        let path = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
+        let fd = open(path, O_RDONLY)
+        if fd >= 0 { close(fd); return true }
+        return false
+    }
+
+    static func openPane(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            row(icon: "externaldrive.fill.badge.checkmark", title: "전체 디스크 접근",
+                detail: "켜 두면 데스크탑·문서·다운로드·외장 디스크·네트워크 폴더에서 처음 쓸 때마다 \"접근 허용\"을 묻지 않아요. 켠 뒤에는 DragOn를 다시 열어야 적용돼요.",
+                state: fullDisk ? "허용됨" : "꺼짐", ok: fullDisk) { Self.openPane("Privacy_AllFiles") }
+            row(icon: "macwindow.on.rectangle", title: "Finder 제어 (자동화)",
+                detail: "단축키를 눌렀을 때 Finder에서 고른 파일을 알아내는 데 써요. 처음 한 번 macOS가 물어봐요.",
+                state: nil, ok: true) { Self.openPane("Privacy_Automation") }
+            row(icon: "folder.badge.questionmark", title: "폴더별 접근 기록",
+                detail: "전체 디스크 접근 대신 폴더 종류별로 허용한 기록이에요. 한 번 허용하면 다시 묻지 않아요 (앱을 새로 빌드해 서명이 바뀌면 다시 물어요).",
+                state: nil, ok: true) { Self.openPane("Privacy_FilesAndFolders") }
+            Spacer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            fullDisk = Self.hasFullDiskAccess()
+        }
+    }
+
+    private func row(icon: String, title: String, detail: String, state: String?, ok: Bool,
+                     open: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: icon).font(.system(size: 18)).frame(width: 30)
+                .foregroundStyle(ok ? Brand.color : .orange)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    if let state {
+                        Text(state).font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill((ok ? Color.green : Color.orange).opacity(0.25)))
+                            .foregroundStyle(ok ? Color.green : Color.orange)
+                    }
+                }
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Button("설정 열기", action: open).controlSize(.regular)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+}

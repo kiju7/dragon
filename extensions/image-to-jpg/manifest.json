@@ -1,0 +1,32 @@
+{
+  "id": "image-to-jpg",
+  "name": "JPG로 변환",
+  "version": "0.1.1",
+  "author": "dragon",
+  "description": "HEIC·PNG·TIFF·WebP 이미지를 JPG로 바꿉니다.",
+  "icon": "photo",
+  "accepts": [
+    "heic",
+    "heif",
+    "png",
+    "tiff",
+    "tif",
+    "webp",
+    "bmp",
+    "gif"
+  ],
+  "permissions": [
+    "image",
+    "notify"
+  ],
+  "options": {
+    "quality": 0.9
+  },
+  "apiVersion": 1,
+  "settings": [
+    {
+      "key": "quality",
+      "label": "JPG 품질 (0~1)"
+    }
+  ]
+}

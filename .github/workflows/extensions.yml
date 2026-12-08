@@ -1,0 +1,57 @@
+# 확장 자동 빌드·검사·배포
+#
+# PR:    모든 확장을 빌드하고 형식·보안 검사 (dg check, 테스트)
+# main:  빌드 결과와 index.json 을 GitHub Pages 에 올림
+#        → 앱의 목록 주소: https://<owner>.github.io/<repo>/index.json
+name: extensions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (wasm32)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown
+
+      - name: 확장 빌드 + index.json 생성
+        env:
+          SOURCE_BASE: ${{ github.server_url }}/${{ github.repository }}/tree/main/extensions
+        run: scripts/build-extensions.sh --index
+
+      - name: 앱 테스트 (샌드박스 검사)
+        run: cd app && swift test
+
+      - name: 확장별 검사
+        run: |
+          for d in dist/extensions/*/; do app/.build/release/dg check "$d"; done
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push'
+        with:
+          path: dist/registry
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

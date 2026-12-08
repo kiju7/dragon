@@ -1,0 +1,11 @@
+/target/
+/dist/
+/app/.build/
+/app/.swiftpm/
+.DS_Store
+/extensions/*/bin/
+
+# 공개 저장소에서 제외하는 확장 (사내 서버 · 외부 앱 의존)
+/extensions/image-ocr/
+/extensions/jdoc-parse/
+/extensions/keka-compress/

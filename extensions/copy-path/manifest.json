@@ -1,0 +1,37 @@
+{
+  "id": "copy-path",
+  "name": "경로 복사",
+  "version": "0.3.0",
+  "author": "dragon",
+  "description": "끌어온 파일들의 경로를 클립보드에 복사합니다. 절대 경로·상대 경로(git 저장소 기준)·~ 경로·이름만 중에서 고릅니다.",
+  "icon": "doc.on.clipboard",
+  "accepts": [
+    "*"
+  ],
+  "permissions": [],
+  "actions": [
+    {
+      "id": "absolute",
+      "name": "절대 경로",
+      "icon": "folder"
+    },
+    {
+      "id": "relative",
+      "name": "상대 경로",
+      "icon": "arrow.turn.down.right"
+    },
+    {
+      "id": "home",
+      "name": "~ 경로",
+      "icon": "house"
+    },
+    {
+      "id": "name",
+      "name": "이름만",
+      "icon": "textformat"
+    }
+  ],
+  "runtime": "shell",
+  "entry": "run.sh",
+  "apiVersion": 1
+}

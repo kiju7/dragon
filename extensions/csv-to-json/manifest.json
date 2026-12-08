@@ -1,0 +1,43 @@
+{
+  "id": "csv-to-json",
+  "name": "CSV → JSON",
+  "version": "0.1.1",
+  "author": "dragon",
+  "description": "CSV 첫 줄을 키로 써서 JSON 배열로 바꿉니다 (Python 예제, 표준 라이브러리만 사용).",
+  "icon": "tablecells",
+  "accepts": [
+    "csv",
+    "tsv"
+  ],
+  "permissions": [],
+  "options": {
+    "delimiter": "auto"
+  },
+  "runtime": "python",
+  "entry": "run.py",
+  "apiVersion": 1,
+  "settings": [
+    {
+      "key": "delimiter",
+      "label": "구분 문자",
+      "choices": [
+        {
+          "value": "auto",
+          "label": "자동"
+        },
+        {
+          "value": ",",
+          "label": "쉼표 (,)"
+        },
+        {
+          "value": "\t",
+          "label": "탭"
+        },
+        {
+          "value": ";",
+          "label": "세미콜론 (;)"
+        }
+      ]
+    }
+  ]
+}
