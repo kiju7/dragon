@@ -7,7 +7,7 @@
 <p align="center">파일을 끌다가 Shift를 누르면 원형 메뉴가 뜨는 macOS 앱입니다.<br>칸에 놓으면 그 칸에 넣어 둔 기능이 파일에 실행됩니다.</p>
 
 <p align="center">
-  <img src="assets/ring.png" width="600" alt="원형 메뉴">
+  <img src="assets/ring-menu.png" width="440" alt="원형 메뉴">
 </p>
 
 ## 설치

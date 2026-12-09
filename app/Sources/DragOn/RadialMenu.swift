@@ -192,32 +192,13 @@ final class RadialView: NSView {
 
     // MARK: 모양 (둥근 칸 + 가운데 원)
 
-    /// 칸 모서리 둥글기(반지름)와 칸 사이 틈의 반 너비
-    static let corner: CGFloat = 7
-    static let gap: CGFloat = 3.5
     /// 가운데 원 반지름 (칸 안쪽 끝에서 조금 떨어뜨림)
     static var hubRadius: CGFloat { inner - 7 }
 
-    /// i 번째 칸. 각진 부채꼴을 corner 만큼 안으로 줄였다가 둥근 붓으로 다시 부풀려 모서리를 둥글린다.
-    /// lift: 바깥쪽으로 띄우는 거리 (고른 칸이 살짝 튀어나오게)
+    /// i 번째 칸 (모양은 RingGeometry, 설정의 원형 편집기와 같음). lift: 바깥으로 띄우는 거리
     func segmentPath(_ i: Int, lift: CGFloat = 0) -> CGPath {
-        let c = Self.corner
-        let mid = CGFloat(i) * sector
-        let o = CGPoint(x: center.x + lift * sin(mid), y: center.y + lift * cos(mid))
-        let ro = Self.outer - c, ri = Self.inner + c, w = Self.gap + c
-        let a0 = mid - sector / 2, a1 = mid + sector / 2
-        let do_ = asin(min(1, w / ro)), di = asin(min(1, w / ri))
-        // 12시에서 시계 방향 각도 → 3시에서 반시계 라디안 (y 위쪽)
-        func φ(_ a: CGFloat) -> CGFloat { .pi / 2 - a }
-        func pt(_ r: CGFloat, _ a: CGFloat) -> CGPoint { CGPoint(x: o.x + r * sin(a), y: o.y + r * cos(a)) }
-        let p = CGMutablePath()
-        p.move(to: pt(ro, a0 + do_))
-        p.addArc(center: o, radius: ro, startAngle: φ(a0 + do_), endAngle: φ(a1 - do_), clockwise: true)
-        p.addLine(to: pt(ri, a1 - di))
-        p.addArc(center: o, radius: ri, startAngle: φ(a1 - di), endAngle: φ(a0 + di), clockwise: false)
-        p.closeSubpath()
-        let round = p.copy(strokingWithWidth: 2 * c, lineCap: .round, lineJoin: .round, miterLimit: 10)
-        return p.union(round)
+        RingGeometry.segment(center: center, inner: Self.inner, outer: Self.outer,
+                             index: i, count: slots.count, lift: lift, yDown: false)
     }
 
     private var hubPath: CGPath {

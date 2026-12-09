@@ -389,10 +389,12 @@ struct RingEditor: View {
     enum Target: Equatable { case slot(Int), center }
 
     static let space = "ringEditor"
-    /// 칸이 많으면(7~8칸) 원을 넓히고 칸을 조금 작게 해서 겹치지 않게
+    /// 칸이 많으면(7~8칸) 글자 폭을 줄인다
     private var crowded: Bool { slots.count > 6 }
-    private var radius: CGFloat { crowded ? 138 : 122 }
-    private var slotSize: CGSize { crowded ? CGSize(width: 80, height: 60) : CGSize(width: 84, height: 64) }
+    /// 칸 안쪽·바깥쪽 반지름 (모양은 실제 원형 메뉴와 같은 RingGeometry)
+    static let inner: CGFloat = 62
+    static let outer: CGFloat = 186
+    private static let side: CGFloat = 400
     private var slots: [String] { model.config.slots(for: model.key) }
     private var launcher: Bool { model.key == .launcher }
     /// 가운데를 눌러 바꾸는 단축키
@@ -453,14 +455,25 @@ struct RingEditor: View {
 
     private var ring: some View {
         ZStack {
-            Circle().fill(Color.white.opacity(0.05)).frame(width: crowded ? 392 : 350, height: crowded ? 392 : 350)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.08)))
-            center
             ForEach(0..<slots.count, id: \.self) { i in
-                slotView(i, slots[i]).offset(offset(i))
+                slotView(i, slots[i])
             }
+            center
         }
-        .frame(width: 400, height: 400)
+        .frame(width: Self.side, height: Self.side)
+        // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers, location in
+            let c = CGPoint(x: Self.side / 2, y: Self.side / 2)
+            guard let i = RingGeometry.index(at: location, center: c, inner: Self.inner, outer: Self.outer, count: slots.count),
+                  let p = providers.first else { return false }
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.pathExtension == "app" else { return }
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.app(url.path), at: i) }
+                }
+            }
+            return true
+        }
         .background(GeometryReader { g in
             Color.clear
                 .onAppear { ringFrame = g.frame(in: .named(Self.space)) }
@@ -516,9 +529,11 @@ struct RingEditor: View {
                       : "투명도: 원형 메뉴와 창 유리가 얼마나 비쳐 보일지")
     }
 
-    private func offset(_ i: Int) -> CGSize {
+    /// i 번째 칸 가운데 (원 중심 기준). lift 만큼 바깥으로
+    private func offset(_ i: Int, lift: CGFloat = 0) -> CGSize {
+        let r = (Self.inner + Self.outer) / 2 + lift
         let a = Double(i) / Double(slots.count) * 2 * .pi
-        return CGSize(width: radius * sin(a), height: -radius * cos(a))
+        return CGSize(width: r * sin(a), height: -r * cos(a))
     }
 
     private var center: some View {
@@ -545,14 +560,21 @@ struct RingEditor: View {
                     .font(.system(size: 12, weight: .semibold))
             }
         }
-        .frame(width: 104, height: 104)
-        .background(Circle().fill(hot || recording ? Brand.color.opacity(0.35) : Color.black.opacity(0.35)))
-        .overlay(Circle().strokeBorder(Brand.color, lineWidth: hot || recording ? 2 : 0))
+        .frame(width: (Self.inner - 7) * 2, height: (Self.inner - 7) * 2)
+        .background(Circle().fill(hot || recording ? Brand.color.opacity(0.35) : Color.black.opacity(0.3)))
+        .overlay(Circle().strokeBorder(hot || recording ? AnyShapeStyle(Brand.color) : AnyShapeStyle(Self.rim(hot: false)),
+                                       lineWidth: hot || recording ? 2 : 1))
         .contentShape(Circle())
         .onTapGesture { recording ? model.stopRecording() : model.startRecording(ringAction) }
         .help(launcher ? "실행 메뉴만 여는 단축키 따로 정하기 (없으면 원형 메뉴 단축키를 파일 없이 눌렀을 때 열림)"
                        : "원형 메뉴를 여는 단축키 바꾸기 (파일을 끌면서 ⇧ 를 눌러도 열림)")
         .animation(.easeOut(duration: 0.15), value: hot)
+    }
+
+    /// 유리 가장자리: 위는 밝게, 아래는 옅게 (실제 원형 메뉴와 같은 느낌)
+    static func rim(hot: Bool) -> LinearGradient {
+        LinearGradient(colors: [.white.opacity(hot ? 0.55 : 0.2), .white.opacity(hot ? 0.2 : 0.04)],
+                       startPoint: .top, endPoint: .bottom)
     }
 
     private func slotView(_ i: Int, _ id: String) -> some View {
@@ -562,38 +584,31 @@ struct RingEditor: View {
         let hot = drag?.target == .slot(i)
         let lifted = drag?.source == .slot(i)
         let recording = ext != nil && model.recording == id
-        return VStack(spacing: 3) {
-            SlotIcon(item: item, ext: ext, size: 18)
-            Text(SlotLook.name(item, ext)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-            if recording {
-                Text("키 입력…").font(.system(size: 9, weight: .semibold)).foregroundStyle(Brand.color)
-            } else if let ext, let k = model.config.hotkeys[ext.id] {
-                Text(k.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 4)
-        .frame(width: slotSize.width, height: slotSize.height)
-        .opacity(!filled ? 0.45 : (lifted ? 0.25 : 1))
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(hot ? Brand.color.opacity(0.45) : Color.white.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(hot || recording ? Brand.color : Color.white.opacity(0.08), lineWidth: hot || recording ? 2 : 1))
-        .scaleEffect(hot ? 1.08 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hot)
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture { slotMenu(i, item, ext) }
-        .gesture(dragGesture(filled ? .slot(i) : nil, icon: SlotLook.symbol(item, ext), name: SlotLook.name(item, ext)))
-        // Finder에서 앱(.app)을 끌어다 놓으면 그 칸에 넣는다
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            guard let p = providers.first else { return false }
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                guard let url, url.pathExtension == "app" else { return }
-                DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.app(url.path), at: i) }
+        let lift: CGFloat = hot ? 5 : 0
+        let wedge = WedgeShape(index: i, count: slots.count, inner: Self.inner, outer: Self.outer, lift: lift)
+        return ZStack {
+            wedge.fill(hot ? AnyShapeStyle(Brand.color.opacity(0.85)) : AnyShapeStyle(Color.white.opacity(filled ? 0.09 : 0.04)))
+            wedge.stroke(recording ? AnyShapeStyle(Brand.color) : AnyShapeStyle(Self.rim(hot: hot)), lineWidth: recording ? 2 : 1)
+            VStack(spacing: 3) {
+                SlotIcon(item: item, ext: ext, size: 18)
+                Text(SlotLook.name(item, ext)).font(.system(size: 10.5, weight: hot ? .semibold : .medium))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                if recording {
+                    Text("키 입력…").font(.system(size: 9, weight: .semibold)).foregroundStyle(hot ? Color.white : Brand.color)
+                } else if let ext, let k = model.config.hotkeys[ext.id] {
+                    Text(k.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }
-            return true
+            .frame(width: crowded ? 82 : 96)
+            .opacity(filled ? 1 : 0.45)
+            .offset(offset(i, lift: lift))
         }
+        .frame(width: Self.side, height: Self.side)
+        .opacity(lifted ? 0.3 : 1)
+        .contentShape(wedge)
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hot)
+        .onTapGesture { slotMenu(i, item, ext) }
+        .gesture(dragGesture(filled ? .slot(i) : nil, icon: SlotLook.symbol(item, ext), name: SlotLook.name(item, ext)))
     }
 
     private func slotMenu(_ i: Int, _ item: SlotItem, _ ext: InstalledExtension?) {
@@ -689,15 +704,10 @@ struct RingEditor: View {
 
     private func target(at p: CGPoint, from source: Drag.Source) -> Target? {
         let c = CGPoint(x: ringFrame.midX, y: ringFrame.midY)
-        if case .slot = source, hypot(p.x - c.x, p.y - c.y) < 54 { return .center }
-        for i in slots.indices {
-            let o = offset(i)
-            if hypot(p.x - (c.x + o.width), p.y - (c.y + o.height)) < (crowded ? 40 : 46) {
-                if source == .slot(i) { return nil }
-                return .slot(i)
-            }
-        }
-        return nil
+        if case .slot = source, hypot(p.x - c.x, p.y - c.y) < Self.inner { return .center }
+        guard let i = RingGeometry.index(at: p, center: c, inner: Self.inner, outer: Self.outer, count: slots.count),
+              source != .slot(i) else { return nil }
+        return .slot(i)
     }
 
     @ViewBuilder private var dragChip: some View {
