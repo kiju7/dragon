@@ -11,7 +11,7 @@ final class Toast {
     enum Kind { case progress, success, error, info }
 
     /// 알약이 커지고 줄어들 자리. 창은 이 크기로 고정하고 그 안에서 SwiftUI 가 움직인다
-    private static let canvas = NSSize(width: 680, height: 170)
+    private static let canvas = NSSize(width: 680, height: 200)
 
     private let model = ToastModel()
     private lazy var panel: NSPanel = makePanel()
@@ -51,7 +51,7 @@ final class Toast {
         let mouse = NSEvent.mouseLocation
         let screen = (NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let c = Self.canvas
-        panel.setFrame(NSRect(x: screen.midX - c.width / 2, y: screen.minY + 28, width: c.width, height: c.height),
+        panel.setFrame(NSRect(x: screen.midX - c.width / 2, y: screen.minY - 2, width: c.width, height: c.height),
                        display: false)
         panel.ignoresMouseEvents = kind != .error
         panel.orderFrontRegardless()
@@ -183,20 +183,22 @@ private struct ToastPill: View {
         .padding(.leading, 7).padding(.trailing, 20).padding(.vertical, 7)
         .modifier(PillBackground(tint: tint, kind: item.kind, glass: glass))
         .fixedSize()
-        .padding(.bottom, 22)  // 그림자 자리
+        .padding(.bottom, 52)  // 그림자 자리 (잘리지 않게)
     }
 
     /// 왼쪽 동그란 아이콘. 진행 중이면 돌아가는 고리, 끝나면 체크가 톡 튀어나온다
     private var badge: some View {
-        ZStack {
-            Circle().fill(tint.opacity(0.2))
-            Circle().strokeBorder(tint.opacity(0.35), lineWidth: 0.75)
+        // 완료·실패는 꽉 찬 색 원에 흰 기호 (애플 시스템 알림처럼 또렷하게), 진행 중·안내는 옅은 원
+        let solid = item.kind == .success || item.kind == .error
+        return ZStack {
+            Circle().fill(solid ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(tint.opacity(0.18)))
+            if !solid { Circle().strokeBorder(tint.opacity(0.3), lineWidth: 0.75) }
             if item.kind == .progress {
                 Spinner(color: tint).padding(7)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(solid ? Color.white : tint)
                     .symbolEffect(.bounce, value: item.serial)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
@@ -270,13 +272,28 @@ private struct PillBackground: ViewModifier {
     func body(content: Content) -> some View {
         if glass, #available(macOS 26, *) {
             // 진짜 유리: 뒤 화면 밝기에 맞춰 유리와 글자색이 함께 바뀐다 (흰 바탕이면 밝은 유리 + 검은 글자)
+            // 유리 불투명도(설정 슬라이더)를 따른다: 투명 쪽이면 애플의 투명(clear) 유리, 불투명 쪽은 어둡게 덮는다
+            let t = GlassTint.effective
+            let base: Glass = t < 0.35 ? .clear : .regular
+            let cover: Color? = kind != .info ? tint.opacity(0.18)
+                : (t > 0.65 ? Color.black.opacity(0.9 * (t - 0.65)) : nil)
+            // 흰 바탕처럼 비칠 게 없는 곳에서는 유리만으로는 밋밋하다. 애플 알림처럼 그림자로 띄우고
+            // 가장자리를 가는 선으로 잡아 준다 (위는 밝게, 아래는 옅은 어둠)
             content
-                .glassEffect(.regular.tint(kind == .info ? nil : tint.opacity(0.18)), in: shape)
+                .glassEffect(base.tint(cover), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.55), .black.opacity(0.08)],
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75)
+                }
+                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
         } else {
             content
                 .background {
                     ZStack {
-                        shape.fill(Color(white: 0.08).opacity(glass ? 0.7 : 0.86))
+                        shape.fill(Color(white: 0.08).opacity(glass ? 0.45 + 0.45 * GlassTint.effective : 0.86))
                         shape.fill(LinearGradient(colors: [tint.opacity(0.16), .clear], startPoint: .leading, endPoint: .center))
                     }
                 }

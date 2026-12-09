@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installBundledExtensions()
         Selection.cleanClipboardImages(keep: 0)  // 지난번에 남은 클립보드 이미지 정리
         config = Config.load()
+        GlassTint.value = config.glassTint
+        GlassTint.watchSystem()
         // 결과 창의 서식 미리보기가 바로 뜨도록 웹 화면을 미리 하나 띄워 둔다 (메모리 약 20MB)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { WebWarmer.prewarm() }
 
@@ -59,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let path = String(v.dropFirst("ring-png:".count))
             // DRAGON_DEMO_RING=launcher: 실행 메뉴 (파일 없음)
             let key = RingKey(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_RING"] ?? "") ?? .shift
+            // DRAGON_DEMO_TINT=0~1: 유리 불투명도 (0 투명)
+            if let t = Double(ProcessInfo.processInfo.environment["DRAGON_DEMO_TINT"] ?? "") { GlassTint.value = t }
             let demoFile = ProcessInfo.processInfo.environment["DRAGON_DEMO_FILE"] ?? "/tmp/demo.csv"
             let files = key == .launcher ? [] : [URL(fileURLWithPath: demoFile)]
             panel.show(key: key, slots: slots(for: key, files: files), files: files, clickMode: key == .launcher)
@@ -68,9 +72,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 panel.radial.toggleExpand()
                 panel.radial.hovered = 1
             }
+            // 유리 재질은 이미지로 안 그려지므로, 바탕 무늬 + 칸 모양의 흐린 회색으로 비슷하게 흉내 낸다
             let view = panel.radial
-            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                view.cacheDisplay(in: view.bounds, to: rep)
+            let img = NSImage(size: view.bounds.size, flipped: false) { r in
+                NSColor(srgbRed: 0.16, green: 0.24, blue: 0.45, alpha: 1).setFill(); r.fill()
+                NSColor(srgbRed: 0.55, green: 0.3, blue: 0.75, alpha: 1).setFill()
+                NSBezierPath(ovalIn: NSRect(x: r.midX, y: r.midY, width: r.width, height: r.height)).fill()
+                let mask = view.shapeMask()
+                let glass = NSImage(size: r.size, flipped: false) { gr in
+                    NSColor(white: 0.32, alpha: 0.55 + 0.4 * GlassTint.effective).setFill(); gr.fill()
+                    mask.draw(in: gr, from: .zero, operation: .destinationIn, fraction: 1)
+                    return true
+                }
+                glass.draw(in: r)
+                if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    rep.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+                }
+                return true
+            }
+            if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
             exit(0)
@@ -322,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let model = SettingsModel(config: config)
             model.onChange = { [weak self] c in
                 self?.config = c
+                GlassTint.value = c.glassTint
                 self?.applyHotkeys()
             }
             // 단축키를 새로 누르는 동안에는 기존 단축키가 가로채지 않게 잠시 끈다

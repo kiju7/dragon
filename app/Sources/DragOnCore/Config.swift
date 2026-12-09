@@ -76,6 +76,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var hotkeys: [String: Hotkey]
     /// 확장별로 사용자가 바꾼 받는 확장자 (없으면 manifest 의 accepts)
     public var accepts: [String: [String]]
+    /// 유리 불투명도: 0 투명(뒤가 잘 비침) ~ 1 불투명에 가깝게. 원형 메뉴·설정·결과 창 유리에 쓴다
+    public var glassTint: Double
+
+    public static let defaultGlassTint = 0.5
 
     /// 처음 설정: ⌥ 를 빠르게 두 번 누르면 ⇧ 원형 메뉴, ⌥⌘O 로 이미지 OCR
     public static let defaultHotkeys: [String: Hotkey] = [
@@ -88,12 +92,14 @@ public struct Config: Codable, Equatable, Sendable {
 
     public init(rings: [RingKey: [String]] = [:], options: [String: [String: JSONValue]] = [:],
                 registryURL: String = Config.defaultRegistry,
-                hotkeys: [String: Hotkey] = Config.defaultHotkeys, accepts: [String: [String]] = [:]) {
+                hotkeys: [String: Hotkey] = Config.defaultHotkeys, accepts: [String: [String]] = [:],
+                glassTint: Double = Config.defaultGlassTint) {
         self.rings = rings
         self.options = options
         self.registryURL = registryURL
         self.hotkeys = hotkeys
         self.accepts = accepts
+        self.glassTint = glassTint
     }
 
     /// 사용자가 바꾼 받는 확장자를 적용한 확장
@@ -188,7 +194,7 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     // [RingKey: …] 를 JSON 객체로 저장하기 위한 코딩
-    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts }
+    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts, glassTint }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -199,6 +205,7 @@ public struct Config: Codable, Equatable, Sendable {
         // 단축키 항목이 없던 예전 설정 파일은 기본 단축키로 시작
         hotkeys = try c.decodeIfPresent([String: Hotkey].self, forKey: .hotkeys) ?? Self.defaultHotkeys
         accepts = try c.decodeIfPresent([String: [String]].self, forKey: .accepts) ?? [:]
+        glassTint = min(1, max(0, try c.decodeIfPresent(Double.self, forKey: .glassTint) ?? Self.defaultGlassTint))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -208,6 +215,7 @@ public struct Config: Codable, Equatable, Sendable {
         try c.encode(registryURL, forKey: .registryURL)
         try c.encode(hotkeys, forKey: .hotkeys)
         if !accepts.isEmpty { try c.encode(accepts, forKey: .accepts) }
+        if glassTint != Self.defaultGlassTint { try c.encode(glassTint, forKey: .glassTint) }
     }
 
     /// 이 키 조합을 이미 쓰는 동작 (자기 자신 제외)

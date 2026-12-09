@@ -405,7 +405,10 @@ struct RingEditor: View {
                 ringPicker
                 Spacer(minLength: 0)
                 ring
-                slotStepper
+                HStack(spacing: 10) {
+                    slotStepper
+                    glassSlider
+                }
                 Spacer(minLength: 0)
             }
             .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
@@ -485,6 +488,32 @@ struct RingEditor: View {
         .padding(.horizontal, 6).padding(.vertical, 2)
         .glassCapsule()
         .help("원형 메뉴 칸 수 (\(Config.minSlots)~\(Config.maxSlots)칸)")
+    }
+
+    /// 유리 투명도. 맥 밝기·음량 슬라이더처럼 글자 없이 양 끝 아이콘으로 (왼쪽 투명, 오른쪽 불투명).
+    /// 끄는 동안 이 창 유리와 원형 메뉴에 바로 반영
+    private var glassSlider: some View {
+        let reduced = GlassTint.reducesTransparency
+        return HStack(spacing: 8) {
+            Image(systemName: "circle.dashed")
+            Slider(value: Binding(
+                get: { model.config.glassTint },
+                set: { model.config.glassTint = $0; GlassTint.value = $0 }
+            ), in: 0...1) { editing in
+                if !editing { model.save() }
+            }
+            .controlSize(.small)
+            .frame(width: 130)
+            .disabled(reduced)
+            .accessibilityLabel("투명도")
+            Image(systemName: "circle.fill")
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .glassCapsule()
+        .help(reduced ? "투명도: 시스템 설정 > 손쉬운 사용 > 디스플레이의 '투명도 줄이기'가 켜져 있어 조절할 수 없어요"
+                      : "투명도: 원형 메뉴와 창 유리가 얼마나 비쳐 보일지")
     }
 
     private func offset(_ i: Int) -> CGSize {
