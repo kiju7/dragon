@@ -127,9 +127,16 @@ final class RadialView: NSView {
             if slots.count != oldValue.count { onShape?() }
         }
     }
-    /// 칸 수가 바뀌어 메뉴 모양이 달라졌을 때 (창이 유리 모양을 다시 자름)
+    /// 칸 수나 올려 둔 칸이 바뀌어 메뉴 모양이 달라졌을 때 (창이 유리 모양을 다시 자름)
     var onShape: (() -> Void)?
-    var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    /// 올려 둔 칸. 그 칸은 바깥으로 늘려 그리므로 유리 모양도 다시 자른다
+    var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true; onShape?() } } }
+    /// 올려 둔 칸을 바깥으로 늘리는 길이
+    static let hoverGrow: CGFloat = 5
+    /// i 번째 칸을 늘릴 길이 (올려 둔 칸이고 쓸 수 있을 때만)
+    private func grow(_ i: Int) -> CGFloat {
+        hovered == i && slots.indices.contains(i) && slots[i].enabled ? Self.hoverGrow : 0
+    }
     /// 첫 화면의 칸들 (세부 동작을 펼쳤다가 돌아올 때 씀)
     private var mainSlots: [Slot] = []
     /// 세부 동작을 펼친 확장 (nil 이면 첫 화면)
@@ -195,10 +202,10 @@ final class RadialView: NSView {
     /// 가운데 원 반지름 (칸 안쪽 끝에서 조금 떨어뜨림)
     static var hubRadius: CGFloat { inner - 7 }
 
-    /// i 번째 칸 (모양은 RingGeometry, 설정의 원형 편집기와 같음). lift: 바깥으로 띄우는 거리
-    func segmentPath(_ i: Int, lift: CGFloat = 0) -> CGPath {
+    /// i 번째 칸 (모양은 RingGeometry, 설정의 원형 편집기와 같음). grow: 바깥쪽 끝을 늘리는 길이
+    func segmentPath(_ i: Int, grow: CGFloat = 0) -> CGPath {
         RingGeometry.segment(center: center, inner: Self.inner, outer: Self.outer,
-                             index: i, count: slots.count, lift: lift, yDown: false)
+                             index: i, count: slots.count, grow: grow, yDown: false)
     }
 
     private var hubPath: CGPath {
@@ -211,7 +218,7 @@ final class RadialView: NSView {
         NSImage(size: bounds.size, flipped: false) { [self] _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.setFillColor(NSColor.black.cgColor)
-            for i in slots.indices { ctx.addPath(segmentPath(i)) }
+            for i in slots.indices { ctx.addPath(segmentPath(i, grow: grow(i))) }
             ctx.addPath(hubPath)
             ctx.fillPath()
             return true
@@ -232,7 +239,7 @@ final class RadialView: NSView {
         for (i, slot) in slots.enumerated() {
             let mid = CGFloat(i) * sector
             let isHover = hovered == i && slot.enabled
-            let path = segmentPath(i, lift: isHover ? 4 : 0)
+            let path = segmentPath(i, grow: grow(i))
 
             ctx.addPath(path)
             ctx.setFillColor((isHover ? Brand.ns.withAlphaComponent(0.55 + 0.35 * t) : shade).cgColor)
@@ -243,15 +250,16 @@ final class RadialView: NSView {
             ctx.replacePathWithStrokedPath()
             ctx.setLineWidth(1)
             ctx.clip()
-            let top = (isHover ? NSColor.white.withAlphaComponent(0.55) : rim).cgColor
-            let bottom = NSColor.white.withAlphaComponent(isHover ? 0.2 : 0.05).cgColor
+            // 고른 칸도 다른 칸과 같은 옅은 가장자리 (macOS 메뉴처럼 선택은 색으로만 보여 줌)
+            let top = rim.cgColor
+            let bottom = NSColor.white.withAlphaComponent(0.05).cgColor
             if let g = CGGradient(colorsSpace: nil, colors: [top, bottom] as CFArray, locations: [0, 1]) {
                 ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: bounds.maxY), end: .zero, options: [])
             }
             ctx.restoreGState()
 
             // 아이콘 + 이름
-            let r = (Self.inner + Self.outer) / 2 + (isHover ? 4 : 0)
+            let r = (Self.inner + Self.outer) / 2 + grow(i) / 2
             let c = CGPoint(x: center.x + r * sin(mid), y: center.y + r * cos(mid))
             let alpha: CGFloat = slot.isEmpty ? 0.3 : (slot.enabled ? 1 : 0.35)
             NSGraphicsContext.saveGraphicsState()

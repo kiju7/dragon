@@ -584,8 +584,8 @@ struct RingEditor: View {
         let hot = drag?.target == .slot(i)
         let lifted = drag?.source == .slot(i)
         let recording = ext != nil && model.recording == id
-        let lift: CGFloat = hot ? 5 : 0
-        let wedge = WedgeShape(index: i, count: slots.count, inner: Self.inner, outer: Self.outer, lift: lift)
+        let grow: CGFloat = hot ? 5 : 0
+        let wedge = WedgeShape(index: i, count: slots.count, inner: Self.inner, outer: Self.outer, grow: grow)
         return ZStack {
             wedge.fill(hot ? AnyShapeStyle(Brand.color.opacity(0.85)) : AnyShapeStyle(Color.white.opacity(filled ? 0.09 : 0.04)))
             wedge.stroke(recording ? AnyShapeStyle(Brand.color) : AnyShapeStyle(Self.rim(hot: hot)), lineWidth: recording ? 2 : 1)
@@ -601,7 +601,7 @@ struct RingEditor: View {
             }
             .frame(width: crowded ? 82 : 96)
             .opacity(filled ? 1 : 0.45)
-            .offset(offset(i, lift: lift))
+            .offset(offset(i, lift: grow / 2))
         }
         .frame(width: Self.side, height: Self.side)
         .opacity(lifted ? 0.3 : 1)

@@ -7,14 +7,14 @@ enum RingGeometry {
     static let gap: CGFloat = 3.5
 
     /// i 번째 칸 (0번이 12시, 시계 방향). 각진 부채꼴을 corner 만큼 안으로 줄였다가 둥근 붓으로 다시 부풀려 모서리를 둥글린다.
-    /// lift: 바깥쪽으로 띄우는 거리. yDown: SwiftUI 처럼 y 가 아래로 커지는 좌표면 true
+    /// grow: 바깥쪽 끝만 늘리는 길이 (안쪽 끝은 그대로라 가운데 원과의 틈이 벌어지지 않음). yDown: SwiftUI 처럼 y 가 아래로 커지는 좌표면 true
     static func segment(center: CGPoint, inner: CGFloat, outer: CGFloat, index i: Int, count: Int,
-                        lift: CGFloat = 0, yDown: Bool) -> CGPath {
+                        grow: CGFloat = 0, yDown: Bool) -> CGPath {
         let sector = 2 * .pi / CGFloat(max(count, 1))
         let s: CGFloat = yDown ? -1 : 1  // y 방향
         let mid = CGFloat(i) * sector
-        let o = CGPoint(x: center.x + lift * sin(mid), y: center.y + s * lift * cos(mid))
-        let ro = outer - corner, ri = inner + corner, w = gap + corner
+        let o = center
+        let ro = outer + grow - corner, ri = inner + corner, w = gap + corner
         let a0 = mid - sector / 2, a1 = mid + sector / 2
         let dOut = asin(min(1, w / ro)), dIn = asin(min(1, w / ri))
         func pt(_ r: CGFloat, _ a: CGFloat) -> CGPoint { CGPoint(x: o.x + r * sin(a), y: o.y + s * r * cos(a)) }
@@ -49,15 +49,15 @@ struct WedgeShape: Shape {
     var count: Int
     var inner: CGFloat
     var outer: CGFloat
-    var lift: CGFloat = 0
+    var grow: CGFloat = 0
 
     var animatableData: CGFloat {
-        get { lift }
-        set { lift = newValue }
+        get { grow }
+        set { grow = newValue }
     }
 
     func path(in rect: CGRect) -> Path {
         Path(RingGeometry.segment(center: CGPoint(x: rect.midX, y: rect.midY), inner: inner, outer: outer,
-                                  index: index, count: count, lift: lift, yDown: true))
+                                  index: index, count: count, grow: grow, yDown: true))
     }
 }
