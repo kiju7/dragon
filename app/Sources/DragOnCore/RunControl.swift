@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// 실행 중인 스크립트 확장을 멈추는 손잡이.
-/// 결과 창을 닫거나 앱을 끝낼 때 cancel() 하면 스크립트와 그 스크립트가 띄운 프로그램(jdoc·curl 등)까지 모두 끝낸다.
+/// 실행 중인 스크립트 확장 취소용.
+/// cancel() 은 스크립트와 그 자손 프로세스(jdoc·curl 등)까지 모두 끝낸다. 결과 창을 닫거나 앱을 끝낼 때 쓴다.
 public final class RunControl: @unchecked Sendable {
     private let lock = NSLock()
     private var pid: pid_t = 0

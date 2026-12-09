@@ -6,10 +6,9 @@ import SwiftUI
 import WebKit
 import DragOnCore
 
-// 결과 미리보기 패널: Finder 훑어보기(스페이스바)처럼 화면 가운데 어두운 반투명 패널로 뜬다.
-// 원본(이미지·문서)과 결과 텍스트를 카드 두 장으로 나란히 보여주고, 아래 썸네일 줄과 ←→ 로 파일을 넘긴다.
-// 여러 페이지 문서는 ↑↓ (또는 카드 위 ‹ ›) 로 결과 페이지를 넘긴다. 왼쪽 원본은 따로 스크롤한다.
-// 창은 일반 맥 앱처럼: 왼쪽 위 신호등 버튼, 제목 막대 더블클릭으로 확대, 초록 버튼으로 전체 화면.
+// 결과 미리보기 창: 화면 가운데에 어두운 반투명 창으로 뜬다.
+// 왼쪽 원본, 오른쪽 결과 텍스트 카드를 나란히 두고, 아래 썸네일 줄과 ←→ 로 파일을 넘긴다.
+// 여러 쪽 결과는 ↑↓ (또는 결과 카드 왼쪽 위 ⌃⌄ 버튼)으로 넘긴다. 왼쪽 원본은 따로 스크롤한다.
 
 /// 항목 하나. 실행 전에 입력 파일마다 "처리 중" 항목을 만들어 두고, 결과가 오면 채운다
 struct ResultEntry: Identifiable {
@@ -112,7 +111,7 @@ final class ResultWindowController: NSWindowController, NSWindowDelegate {
                          backing: .buffered, defer: false)
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
-        // 빈 도구 막대: 제목 막대를 미리보기 앱처럼 두껍게 하고 신호등 버튼을 그 가운데에 둔다
+        // 빈 도구 막대: 제목 막대를 두껍게 해서 신호등 버튼이 그 높이 가운데에 오게 한다
         let bar = NSToolbar(identifier: "DragOnResult")
         bar.showsBaselineSeparator = false
         p.toolbar = bar
@@ -127,7 +126,6 @@ final class ResultWindowController: NSWindowController, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.title = "\(model.extName) 결과"
 
-        // 유리(또는 반투명) 배경 위에 SwiftUI 화면
         let host = NSHostingView(rootView: ResultView(model: model, titleDoubleClick: { [weak p] in
             p.map(Self.titleBarDoubleClick)
         }))
@@ -152,7 +150,7 @@ final class ResultWindowController: NSWindowController, NSWindowDelegate {
     private static let sizeKey = "resultPanelSize"
 
     /// 마우스가 있는 화면 가운데에 띄운다.
-    /// 크기는 맥 훑어보기처럼 화면 높이의 약 4/5(최대 900pt, 원본·결과 두 장이 나란히 들어가는 너비),
+    /// 기본 크기는 높이 = 화면 높이의 80%(최대 900pt), 너비 = 높이 × 1.5 (화면의 95%를 넘지 않음).
     /// 사용자가 크기를 바꾸면 다음부터 그 크기로 연다
     func present() {
         guard let p = window else { return }
@@ -164,14 +162,14 @@ final class ResultWindowController: NSWindowController, NSWindowDelegate {
                saved.width >= p.minSize.width, saved.height >= p.minSize.height {
                 size = saved
             } else {
-                let h = min(v.height * 0.8, 900)  // 큰 외장 모니터에서도 훑어보기 정도 크기
+                let h = min(v.height * 0.8, 900)
                 size = NSSize(width: h * 1.5, height: h)
             }
             size.width = min(size.width, v.width * 0.95)
             size.height = min(size.height, v.height * 0.95)
             let target = NSRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2,
                                 width: size.width, height: size.height)
-            // 훑어보기처럼 살짝 작게 시작해서 커지며 나타남
+            // 3% 작게 시작해 원래 크기로 커지면서 나타난다
             p.setFrame(target.insetBy(dx: size.width * 0.03, dy: size.height * 0.03), display: false)
             p.alphaValue = 0
             NSApp.activate()
@@ -256,7 +254,7 @@ struct ResultView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    // 맨 위 (제목 막대): [신호등] 이름 · 설명 ……… 2 / 5 | 도구 버튼  — 미리보기 앱과 같은 배치
+    // 맨 위 (제목 막대 자리): [신호등] 이름 · 설명 ……… 2 / 5 | 도구 버튼
     private var header: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 1) {
@@ -309,7 +307,7 @@ struct ResultView: View {
         .padding(.leading, 78)   // 왼쪽 위 신호등 버튼 자리
         .padding(.trailing, 2)
         .frame(height: 52)
-        // 빈 곳: 끌면 창 이동, 더블클릭하면 확대 (일반 맥 창과 같게)
+        // 빈 곳: 끌면 창 이동, 더블클릭은 시스템 설정대로 (확대·최소화·없음)
         .background {
             Color.clear.contentShape(Rectangle())
                 .gesture(WindowDragGesture())
@@ -330,7 +328,7 @@ struct ResultView: View {
         return model.current?.item?.subtitle ?? model.extName
     }
 
-    // 아래: 썸네일 줄 (가운데 떠 있는 유리 막대)
+    // 아래: 썸네일 줄
     private var filmstrip: some View {
         HStack(spacing: 6) {
             StripArrow(symbol: "chevron.left", enabled: (model.index ?? 0) > 0) { model.move(-1) }
@@ -529,8 +527,7 @@ private struct Card<Content: View>: View {
     }
 }
 
-/// 왼쪽 카드: 원본을 맥 기본 미리보기(훑어보기)로. 이미지·PDF·오피스·HWP 모두 같은 화면이고,
-/// 오른쪽 결과와는 따로 스크롤한다
+/// 왼쪽 카드: 원본. 형식에 따라 화면이 다르고(PreviewKind), 오른쪽 결과와는 따로 스크롤한다
 private struct PreviewCard: View {
     let entry: ResultEntry
     @ObservedObject var model: ResultModel
@@ -664,7 +661,7 @@ private enum PreviewKind {
     }
 }
 
-/// PDF: 미리보기 앱과 같은 PDFKit 화면. 쪽이 이어져서 휠로 넘어가고, 오른쪽 결과와는 따로 스크롤
+/// PDF: PDFKit 화면. 쪽을 이어 붙여 휠로 넘긴다
 private struct PDFDocPreview: NSViewRepresentable {
     let url: URL
 
@@ -761,7 +758,7 @@ private struct WordPreview: NSViewRepresentable {
         }
     }
 
-    /// 가운데 놓인 종이 한 장 (창 너비에 맞춰 최대 A4 정도 너비)
+    /// 가운데 놓인 종이 한 장. 너비는 창에 맞춰 320~720pt, 높이는 최소 A4 비율(1:1.414)
     final class Paper: NSView {
         let text = NSTextView()
         override var isFlipped: Bool { true }
@@ -784,7 +781,6 @@ private struct WordPreview: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError() }
 
-        /// 스크롤 영역 너비에 맞춰 종이 크기를 다시 잡는다
         func fit(width: CGFloat) {
             let paperW = min(max(320, width - 48), 720)
             text.frame.size.width = paperW
@@ -815,7 +811,6 @@ private struct WordPreview: NSViewRepresentable {
         sv.magnification = 1.25
         let paper = Paper()
         sv.documentView = paper
-        // 창 크기가 바뀌면 종이를 다시 맞춘다
         sv.contentView.postsFrameChangedNotifications = true
         context.coordinator.observer = NotificationCenter.default.addObserver(
             forName: NSView.frameDidChangeNotification, object: sv.contentView, queue: .main) { [weak sv, weak paper] _ in
@@ -849,7 +844,7 @@ private struct WordPreview: NSViewRepresentable {
     }
 }
 
-/// 원본 문서 훑어보기 (PDF·오피스·HWP 등 macOS 훑어보기가 아는 형식)
+/// 그 밖의 원본은 훑어보기(QLPreviewView)로 (docx·doc·HWP 등 macOS 훑어보기가 아는 형식)
 private struct FilePreview: NSViewRepresentable {
     let url: URL
 
@@ -873,7 +868,7 @@ private struct FilePreview: NSViewRepresentable {
 
 /// 훑어보기 화면의 실제 내용은 다른 프로세스가 그린다(안쪽 NSRemoteView).
 /// 그런데 겉 틀(QLPreviewView)이 마우스 위치를 자기 것으로 가로채서 휠이 안쪽까지 가지 않으므로,
-/// 마우스 위치를 안쪽 원격 화면으로 돌려 준다 (휠·클릭·글자 선택이 맥 기본 미리보기처럼 동작)
+/// 마우스 위치를 안쪽 원격 화면으로 돌려 준다 (휠·클릭·글자 선택이 동작하도록)
 private final class WheelQLView: QLPreviewView {
     private var remote: NSView? {
         func find(_ v: NSView) -> NSView? {

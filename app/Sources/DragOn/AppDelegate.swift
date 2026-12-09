@@ -48,8 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         watcher.start()
 
-        // 화면 확인용: DRAGON_DEMO=ring 이면 시작하자마자 원형 메뉴, settings 면 설정 창,
-        // run:<id>:<파일,…> 이면 확장 실행 + 결과 창
+        // 화면 확인용 DRAGON_DEMO 값: ring, ring-png:<경로>, toast-png:<경로>, toast:<문구>,
+        // settings, run:<id>:<파일,…>
         switch ProcessInfo.processInfo.environment["DRAGON_DEMO"] {
         case "ring":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.panel.radial.hovered = 0
             }
         case let v? where v.hasPrefix("ring-png:"):
-            // 원형 메뉴를 이미지 파일로 그리고 종료 (화면 확인용)
+            // 원형 메뉴를 PNG로 그리고 종료
             let path = String(v.dropFirst("ring-png:".count))
             // DRAGON_DEMO_RING=launcher: 실행 메뉴 (파일 없음)
             let key = RingKey(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_RING"] ?? "") ?? .shift
@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "settings":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.openSettings() }
         case let v? where v.hasPrefix("run:"):
-            // 확장을 바로 실행해서 결과 창 확인: run:<id>:<파일1>,<파일2>
+            // 확장을 바로 실행: run:<id>:<파일1>,<파일2>
             let parts = v.dropFirst(4).split(separator: ":", maxSplits: 1).map(String.init)
             if parts.count == 2, let ext = find(parts[0]) {
                 let files = parts[1].split(separator: ",").map { URL(fileURLWithPath: String($0)) }
@@ -223,8 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 단축키: Finder에서 고른 파일(없으면 클립보드의 파일·이미지)로 실행.
-    /// 원형 메뉴 단축키는 Finder에서 고른 파일이 없으면 실행 메뉴(앱·단축어)를 연다
+    /// 확장 단축키: Finder에서 고른 파일(없으면 클립보드의 파일·이미지)로 실행.
+    /// 원형 메뉴 단축키: Finder에서 고른 파일 → 없으면 실행 메뉴(채워져 있을 때) → 없으면 클립보드 파일 순
     private func hotkeyPressed(_ action: String) {
         let hint = "Finder에서 파일을 고르거나, 파일·이미지를 복사한 뒤 단축키를 눌러 주세요"
         switch HotkeyAction(action) {
@@ -306,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 DispatchQueue.main.async {
                     self.running[ObjectIdentifier(control)] = nil
                     if let results {
-                        results.finish(error: nil)  // 결과 패널이 보여주므로 알림은 띄우지 않는다
+                        results.finish(error: nil)  // 결과는 패널이 보여주므로 알림은 결과가 하나도 없을 때만
                         if results.entries.isEmpty { self.toast.show("✓ " + (lastNote ?? "\(title) 완료")) }
                     } else {
                         self.toast.show("✓ " + (lastNote ?? "\(title): 파일 \(r.outputs.count)개 만듦"))

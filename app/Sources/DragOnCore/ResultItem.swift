@@ -49,7 +49,7 @@ public struct ResultItem: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(ResultItem.self, from: Data(json.utf8))
     }
 
-    // text 가 빠져 있어도 받아 준다 (error 만 있는 항목)
+    // text 가 없어도 받는다 (error 만 있는 항목). pages 만 있으면 pages 를 이어 붙여 text 로 쓴다
     enum CodingKeys: String, CodingKey { case file, title, subtitle, text, format, error, pages }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

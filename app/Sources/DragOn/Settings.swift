@@ -282,7 +282,7 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-/// 설정 창. 맥 설정 창처럼 위쪽 가운데에 탭(아이콘 + 이름)을 두고, 아래는 유리 위의 카드 한 장
+/// 설정 창. 위쪽 가운데에 탭(아이콘 + 이름), 아래는 유리 위의 카드 한 장
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @State private var tab: Tab = Tab(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_TAB"] ?? "") ?? .ring
@@ -301,7 +301,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 제목 막대 자리: 신호등 버튼 오른쪽에 탭
+            // 제목 막대 자리 (끌어서 창 이동): 가운데에 탭
             ZStack {
                 WindowDragArea()
                 GlassGroup(spacing: 6) {
@@ -366,11 +366,11 @@ private struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {}
 }
 
-/// 원형 메뉴 설정. 칸 클릭: (확장 있음) 단축키 설정·비우기 / (빈 칸) 확장 고르기.
+/// 원형 메뉴 설정. 칸 클릭: (찬 칸) 단축키 설정·비우기 / (빈 칸) 확장·앱·단축어 고르기.
 /// 칸끼리 끌어서 자리 바꾸기, 오른쪽 목록에서 칸으로 끌어 넣기, 가운데에 놓으면 비우기.
 /// 가운데를 누르면 원형 메뉴를 여는 단축키를 바꾼다.
 ///
-/// 끌기는 시스템 끌어 놓기 대신 이 화면 안에서 직접 처리한다 (놓는 즉시 바뀌고, 움직임이 부드럽게)
+/// 끌기는 시스템 끌어 놓기 대신 이 화면 안에서 직접 처리한다 (놓는 즉시 반영하고 애니메이션을 직접 제어하려고)
 struct RingEditor: View {
     @ObservedObject var model: SettingsModel
     @State private var drag: Drag?
@@ -402,7 +402,6 @@ struct RingEditor: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 22) {
-            // 원형은 왼쪽 영역의 위아래·좌우 가운데
             VStack(spacing: 14) {
                 ringPicker
                 Spacer(minLength: 0)
@@ -503,8 +502,8 @@ struct RingEditor: View {
         .help("원형 메뉴 칸 수 (\(Config.minSlots)~\(Config.maxSlots)칸)")
     }
 
-    /// 유리 투명도. 맥 밝기·음량 슬라이더처럼 글자 없이 양 끝 아이콘으로 (왼쪽 투명, 오른쪽 불투명).
-    /// 끄는 동안 이 창 유리와 원형 메뉴에 바로 반영
+    /// 유리 투명도. 글자 없이 양 끝 아이콘 (왼쪽 투명, 오른쪽 불투명).
+    /// 끄는 동안 이 창 유리와 원형 메뉴에 바로 반영하고, 손을 뗄 때 저장
     private var glassSlider: some View {
         let reduced = GlassTint.reducesTransparency
         return HStack(spacing: 8) {
@@ -571,7 +570,7 @@ struct RingEditor: View {
         .animation(.easeOut(duration: 0.15), value: hot)
     }
 
-    /// 유리 가장자리: 위는 밝게, 아래는 옅게 (실제 원형 메뉴와 같은 느낌)
+    /// 유리 가장자리: 위는 밝게, 아래는 옅게 (실제 원형 메뉴와 같게)
     static func rim(hot: Bool) -> LinearGradient {
         LinearGradient(colors: [.white.opacity(hot ? 0.55 : 0.2), .white.opacity(hot ? 0.2 : 0.04)],
                        startPoint: .top, endPoint: .bottom)
@@ -759,7 +758,6 @@ struct RingEditor: View {
             }
             ScrollView {
                 VStack(spacing: 6) {
-                    // 앱 추가: 고르기 창 (Finder에서 .app 을 칸에 바로 끌어 놓아도 됨)
                     Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.pickApp() } } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus.app").font(.system(size: 15)).frame(width: 24)
@@ -884,7 +882,6 @@ struct AcceptsEditor: View {
             Text(ext.manifest.description).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
-            // 모든 확장 공통: 세부 동작이 있으면 기본 동작, 그다음 옵션들
             if let actions = ext.manifest.actions, !actions.isEmpty {
                 HStack {
                     Text("기본 동작").font(.subheadline.bold())
@@ -938,7 +935,7 @@ struct AcceptsEditor: View {
             }
             .buttonStyle(.borderless).foregroundStyle(.red).font(.caption)
         }
-        // 너비를 못 박고 높이는 내용대로 한 번에 정한다 → 작은 창이 뜰 때 크기가 출렁이지 않음
+        // 너비는 고정, 높이는 내용대로 한 번에 정한다 (팝오버가 뜰 때 크기가 바뀌며 흔들리지 않게)
         .padding(16)
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -1067,7 +1064,6 @@ struct HotkeyEditor: View {
             Image(systemName: icon).font(.system(size: 15)).frame(width: 24)
             Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
             Spacer(minLength: 8)
-            // 단축키 칩 (누르면 새로 입력)
             Button { model.startRecording(action) } label: {
                 Text(recording ? "입력 중…" : (key?.label ?? "지정 안 함"))
                     .font(.system(size: 12, weight: key == nil ? .regular : .semibold, design: .rounded))

@@ -111,8 +111,8 @@ public enum MarkdownHTML {
         """
     }
 
-    /// 여러 쪽을 한 문서로 이어 붙인다. 쪽마다 id="p1"… 구역과 "2쪽" 구분선을 넣는다
-    /// (쪽을 넘나들며 드래그해서 고르고 복사할 수 있게, 끊지 않고 한 화면에)
+    /// 여러 쪽을 한 문서로 이어 붙인다. 쪽마다 id="p1"… 구역과 "2쪽" 구분선을 넣는다.
+    /// 한 문서여야 쪽 경계를 넘어 드래그로 골라 복사할 수 있다
     public static func pages(_ pages: [String]) -> String {
         guard pages.count > 1 else { return page(pages.first ?? "") }
         let body = pages.enumerated().map { i, md in

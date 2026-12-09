@@ -1,6 +1,6 @@
 import Foundation
 
-/// 앱 데이터 위치: ~/Library/Application Support/DragOn
+/// 앱 데이터 위치: ~/Library/Application Support/DragOn (환경변수 DRAGON_HOME 이 있으면 그 폴더)
 public enum Paths {
     public static var root: URL {
         if let p = ProcessInfo.processInfo.environment["DRAGON_HOME"] {
@@ -20,7 +20,7 @@ public struct ExtraFile: Sendable {
     public var executable: Bool
 }
 
-/// 설치된 확장 목록
+/// 설치된 확장 조회·설치·삭제
 public enum Library {
     public static func installed() -> [InstalledExtension] {
         let fm = FileManager.default

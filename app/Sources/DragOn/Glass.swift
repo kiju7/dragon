@@ -28,7 +28,7 @@ enum GlassTint {
 // macOS 26(Tahoe) 이상은 Liquid Glass, 그 아래는 반투명 재질로 같은 모양을 낸다.
 
 extension View {
-    /// 알약 모양 유리 (버튼 묶음 · 페이지 넘김 · 알림)
+    /// 알약 모양 유리 (탭·버튼 묶음·쪽 번호 표시)
     @ViewBuilder func glassCapsule(interactive: Bool = false) -> some View {
         if #available(macOS 26, *) {
             glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
@@ -38,7 +38,7 @@ extension View {
         }
     }
 
-    /// 둥근 사각형 유리 (아래 썸네일 줄)
+    /// 둥근 사각형 유리 (결과 창 썸네일 줄, 단축키 입력 판)
     @ViewBuilder func glassRounded(_ radius: CGFloat) -> some View {
         if #available(macOS 26, *) {
             glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))

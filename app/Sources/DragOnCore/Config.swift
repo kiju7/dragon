@@ -117,7 +117,6 @@ public struct Config: Codable, Equatable, Sendable {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    /// 칸에 든 것들
     public func items(for key: RingKey) -> [SlotItem] { slots(for: key).map(SlotItem.init) }
 
     /// 실행 메뉴에 실행할 것이 하나라도 있는지

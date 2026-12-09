@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 화면 아래 가운데에 잠깐 뜨는 알림. 유리 알약 하나가 통통 튀어 오르고,
-/// 진행 중 → 완료처럼 이어지는 알림은 새로 뜨지 않고 같은 알약이 모양을 바꾼다.
+/// 화면 아래 가운데에 잠깐 뜨는 알림 (유리 알약 모양).
+/// 진행 중 → 완료처럼 이어지는 알림은 새로 뜨지 않고 떠 있는 알약의 내용만 바꾼다.
 ///
 /// 문구로 모양을 정한다: "…" 로 끝나면 진행 중, "✓ " 로 시작하면 완료, isError 면 실패.
 /// "제목: 설명" 꼴이면 제목은 굵게, 설명은 그 아래 작게 보여준다.
@@ -57,7 +57,8 @@ final class Toast {
         panel.orderFrontRegardless()
 
         let wasShowing = model.item != nil
-        withAnimation(.spring(response: 0.45, dampingFraction: wasShowing ? 0.86 : 0.72)) {
+        // 처음 뜰 때는 천천히, 떠 있는 알약의 내용이 바뀔 때는 짧게
+        withAnimation(wasShowing ? .snappy(duration: 0.32) : .smooth(duration: 0.5)) {
             model.serial += 1
             model.item = ToastItem(title: title, detail: detail, kind: kind, serial: model.serial)
         }
@@ -74,7 +75,7 @@ final class Toast {
 
     func hide() {
         guard model.item != nil else { return }
-        withAnimation(.easeIn(duration: 0.22)) { model.item = nil }
+        withAnimation(.smooth(duration: 0.3)) { model.item = nil }
         let serial = model.serial
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             // 그 사이 새 알림이 오지 않았을 때만 창을 내린다
@@ -104,7 +105,7 @@ struct ToastItem: Equatable {
     var title: String
     var detail: String?
     var kind: Toast.Kind
-    /// 같은 알약을 다시 쓸 때도 아이콘이 한 번 튀게 하려고 매번 바뀌는 번호
+    /// 알림마다 바뀌는 번호. 같은 종류의 알림이 이어져도 아이콘 효과를 다시 돌리는 데 씀
     var serial: Int
 }
 
@@ -132,11 +133,25 @@ private struct ToastHost: View {
                     .onHover { model.onHover($0) }
                     .onTapGesture { model.onTap() }
                     .transition(.asymmetric(
-                        insertion: .offset(y: 36).combined(with: .scale(scale: 0.7, anchor: .bottom)).combined(with: .opacity),
-                        removal: .offset(y: 14).combined(with: .scale(scale: 0.9, anchor: .bottom)).combined(with: .opacity)))
+                        insertion: .modifier(active: PillMotion(scale: 0.9, y: 14, blur: 10, opacity: 0), identity: .rest),
+                        removal: .modifier(active: PillMotion(scale: 0.95, y: 6, blur: 6, opacity: 0), identity: .rest)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+/// 알약이 뜨고 사라질 때 오가는 상태 (rest 가 제자리)
+private struct PillMotion: ViewModifier {
+    var scale: CGFloat, y: CGFloat, blur: CGFloat, opacity: Double
+    static let rest = PillMotion(scale: 1, y: 0, blur: 0, opacity: 1)
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale, anchor: .bottom)
+            .offset(y: y)
+            .blur(radius: blur)
+            .opacity(opacity)
     }
 }
 
@@ -186,9 +201,7 @@ private struct ToastPill: View {
         .padding(.bottom, 52)  // 그림자 자리 (잘리지 않게)
     }
 
-    /// 왼쪽 동그란 아이콘. 진행 중이면 돌아가는 고리, 끝나면 체크가 톡 튀어나온다
     private var badge: some View {
-        // 완료·실패는 꽉 찬 색 원에 흰 기호 (애플 시스템 알림처럼 또렷하게), 진행 중·안내는 옅은 원
         let solid = item.kind == .success || item.kind == .error
         return ZStack {
             Circle().fill(solid ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(tint.opacity(0.18)))
@@ -204,7 +217,7 @@ private struct ToastPill: View {
             }
         }
         .frame(width: 32, height: 32)
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: item.kind)
+        .animation(.snappy(duration: 0.3), value: item.kind)
     }
 
     private var symbol: String {
@@ -217,7 +230,6 @@ private struct ToastPill: View {
     }
 }
 
-/// 끝이 둥근 호가 빙글빙글 도는 진행 표시
 private struct Spinner: View {
     let color: Color
     @State private var spin = false
@@ -261,7 +273,7 @@ extension Toast {
     }
 }
 
-/// 알약 바탕. macOS 26 이면 진짜 유리(Liquid Glass)에 종류 색을 살짝 입히고,
+/// 알약 바탕. macOS 26 이상은 Liquid Glass 에 종류 색을 옅게 입히고,
 /// 그 아래 버전이나 이미지로 그릴 때는 어두운 반투명 바탕으로 대신한다
 private struct PillBackground: ViewModifier {
     let tint: Color
@@ -271,14 +283,13 @@ private struct PillBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         if glass, #available(macOS 26, *) {
-            // 진짜 유리: 뒤 화면 밝기에 맞춰 유리와 글자색이 함께 바뀐다 (흰 바탕이면 밝은 유리 + 검은 글자)
-            // 유리 불투명도(설정 슬라이더)를 따른다: 투명 쪽이면 애플의 투명(clear) 유리, 불투명 쪽은 어둡게 덮는다
+            // 뒤 화면 밝기에 따라 유리와 글자색이 함께 바뀐다 (흰 바탕이면 밝은 유리 + 검은 글자)
+            // 설정의 유리 불투명도를 따른다: 0.35 미만은 .clear 유리, 0.65 초과면 안내 알림을 검게 덮는다 (나머지는 종류 색)
             let t = GlassTint.effective
             let base: Glass = t < 0.35 ? .clear : .regular
             let cover: Color? = kind != .info ? tint.opacity(0.18)
                 : (t > 0.65 ? Color.black.opacity(0.9 * (t - 0.65)) : nil)
-            // 흰 바탕처럼 비칠 게 없는 곳에서는 유리만으로는 밋밋하다. 애플 알림처럼 그림자로 띄우고
-            // 가장자리를 가는 선으로 잡아 준다 (위는 밝게, 아래는 옅은 어둠)
+            // 흰 바탕 위에서는 유리만으로 알약 경계가 잘 안 보여서 그림자와 가는 테두리를 더한다
             content
                 .glassEffect(base.tint(cover), in: shape)
                 .overlay {

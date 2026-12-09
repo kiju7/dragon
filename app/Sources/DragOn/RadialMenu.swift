@@ -141,7 +141,7 @@ final class RadialView: NSView {
     private var mainSlots: [Slot] = []
     /// 세부 동작을 펼친 확장 (nil 이면 첫 화면)
     private(set) var expanded: InstalledExtension?
-    /// 칸에 파일을 떨어뜨렸거나 (클릭 모드에서) 칸을 클릭했을 때. 세 번째 값은 고른 세부 동작 id
+    /// 칸에 파일을 떨어뜨렸거나 (클릭 모드에서) 칸을 클릭했을 때. 고른 세부 동작은 Slot.action 에 들어 있다
     var onDrop: ((Slot, [URL]) -> Void)?
     /// 클릭 모드에서 가운데를 누르거나 Esc 를 눌렀을 때
     var onCancel: (() -> Void)?
@@ -244,13 +244,13 @@ final class RadialView: NSView {
             ctx.addPath(path)
             ctx.setFillColor((isHover ? Brand.ns.withAlphaComponent(0.55 + 0.35 * t) : shade).cgColor)
             ctx.fillPath()
-            // 유리 가장자리: 위쪽은 밝게, 아래쪽은 옅게 (빛이 위에서 오는 느낌)
+            // 유리 가장자리: 위쪽은 밝게, 아래쪽은 옅게
             ctx.saveGState()
             ctx.addPath(path)
             ctx.replacePathWithStrokedPath()
             ctx.setLineWidth(1)
             ctx.clip()
-            // 고른 칸도 다른 칸과 같은 옅은 가장자리 (macOS 메뉴처럼 선택은 색으로만 보여 줌)
+            // 고른 칸도 가장자리는 다른 칸과 같다. 선택은 채움 색으로만 표시
             let top = rim.cgColor
             let bottom = NSColor.white.withAlphaComponent(0.05).cgColor
             if let g = CGGradient(colorsSpace: nil, colors: [top, bottom] as CFArray, locations: [0, 1]) {
@@ -258,14 +258,12 @@ final class RadialView: NSView {
             }
             ctx.restoreGState()
 
-            // 아이콘 + 이름
             let r = (Self.inner + Self.outer) / 2 + grow(i) / 2
             let c = CGPoint(x: center.x + r * sin(mid), y: center.y + r * cos(mid))
             let alpha: CGFloat = slot.isEmpty ? 0.3 : (slot.enabled ? 1 : 0.35)
             NSGraphicsContext.saveGraphicsState()
             textShadow.set()
             if let app = slot.image {
-                // 앱 칸: 앱 아이콘 그대로
                 let side: CGFloat = 30
                 app.draw(in: NSRect(x: c.x - side / 2, y: c.y - 6, width: side, height: side),
                          from: .zero, operation: .sourceOver, fraction: alpha)
@@ -293,7 +291,7 @@ final class RadialView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
-        // 가운데: 유리 원 + 안내 (취소 영역)
+        // 가운데 원: 여기 놓으면 취소
         ctx.addPath(hubPath)
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.14 + 0.5 * t).cgColor)
         ctx.fillPath()
@@ -314,7 +312,6 @@ final class RadialView: NSView {
             if key == .launcher { text = "실행할 것을\n클릭" }
             else { text = clickMode ? "파일 \(files.count)개\n칸을 클릭" : "\(k)\n여기 놓으면 취소" }
         }
-        // 첫 줄은 굵게, 둘째 줄부터는 작고 옅게 (안내 문구)
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         para.lineBreakMode = .byTruncatingTail

@@ -11,7 +11,7 @@ enum RingGeometry {
     static func segment(center: CGPoint, inner: CGFloat, outer: CGFloat, index i: Int, count: Int,
                         grow: CGFloat = 0, yDown: Bool) -> CGPath {
         let sector = 2 * .pi / CGFloat(max(count, 1))
-        let s: CGFloat = yDown ? -1 : 1  // y 방향
+        let s: CGFloat = yDown ? -1 : 1
         let mid = CGFloat(i) * sector
         let o = center
         let ro = outer + grow - corner, ri = inner + corner, w = gap + corner

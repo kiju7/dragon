@@ -11,7 +11,7 @@ public struct Manifest: Codable, Equatable, Sendable {
     public var icon: String
     /// 받을 수 있는 확장자(소문자, 점 없이). "*" 는 모든 파일
     public var accepts: [String]
-    /// 쓸 수 있는 앱 기능 묶음: image, pdf, notify
+    /// 권한 이름. WASM 은 wasmPermissions, 스크립트는 scriptPermissions 안에서만
     public var permissions: [String]
     /// 옵션 기본값
     public var options: JSONValue?
@@ -23,7 +23,7 @@ public struct Manifest: Codable, Equatable, Sendable {
     /// 스크립트 확장 최대 실행 시간(초). 기본 60
     public var timeout: Int?
     /// 세부 동작 (원형 메뉴에서 칸 위에 올린 채 같은 수정키를 한 번 더 누르면 펼쳐짐).
-    /// 고른 동작의 id 는 옵션 "action" 으로 전달된다 (기본 동작은 action 없음)
+    /// 고른 동작의 id 는 옵션 "action" 으로 전달된다. 메뉴에서 고르지 않으면 설정 창의 기본 동작, 그것도 없으면 action 없음
     public var actions: [Action]?
     /// 설정 창에서 바꿀 수 있게 보여줄 옵션 (key 는 options 의 이름)
     public var settings: [Setting]?
@@ -60,7 +60,6 @@ public struct Manifest: Codable, Equatable, Sendable {
         settings?.first { $0.key == key } ?? Setting(key: key, label: key, choices: nil)
     }
 
-    /// 옵션 기본값 하나
     public func defaultOption(_ key: String) -> JSONValue? {
         if case .object(let o)? = options { return o[key] }
         return nil
@@ -167,7 +166,7 @@ public struct Manifest: Codable, Equatable, Sendable {
     }
 }
 
-/// 설치된 확장 하나 (폴더 = manifest.json + extension.wasm)
+/// 설치된 확장 하나 (폴더 = manifest.json + 실행 파일(extension.wasm 또는 스크립트) + files)
 public struct InstalledExtension: Sendable, Identifiable {
     public var id: String { manifest.id }
     public let manifest: Manifest
