@@ -12,13 +12,27 @@
 
 ## 설치
 
-macOS 15 이상에서 돌아갑니다. 빌드하려면 Xcode와 Rust가 있어야 합니다.
+macOS 15 이상에서 돌아갑니다.
+
+1. **[DragOn.dmg 내려받기](https://github.com/kiju7/dragon/releases/latest/download/DragOn.dmg)** (항상 최신 버전)
+2. DMG를 열고 DragOn을 응용 프로그램 폴더로 끌어다 놓습니다.
+3. 응용 프로그램 폴더에서 DragOn을 엽니다.
+
+처음 열 때 macOS가 "확인할 수 없는 개발자" 라며 막으면, 시스템 설정 → 개인정보 보호 및 보안 맨 아래의 **그래도 열기**를 누릅니다. 아직 Apple 공증(notarization)을 받지 않은 앱이라 처음 한 번만 필요합니다.
+
+설치한 뒤에는 앱이 새 버전을 알아서 확인합니다. 메뉴바 아이콘 → **업데이트 확인…** 으로 바로 확인할 수도 있습니다. 지난 버전은 [릴리즈](https://github.com/kiju7/dragon/releases)에 있습니다.
+
+### 직접 빌드
+
+Xcode와 Rust가 있어야 합니다.
 
 ```sh
 git clone https://github.com/kiju7/dragon && cd dragon
 scripts/make-app.sh
 open dist/DragOn.app
 ```
+
+앱 릴리즈는 `VERSION` 파일의 버전을 올려 커밋한 뒤 `scripts/release-app.sh "변경 내용"` 으로 합니다 (zip은 앱 안 업데이트용, DMG는 처음 설치용).
 
 ## 사용
 
