@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import DragOnCore
 
-/// DragOn 앱 업데이트 상태. 켤 때와 6시간마다, 설정 창을 열 때 GitHub 릴리즈를 확인한다
+/// DragOn 앱 업데이트 상태. 켤 때와 6시간마다, 설정 창을 열 때 GitHub 릴리즈를 확인한다.
+/// 메뉴의 "업데이트 확인…" 은 바로 확인하고 결과를 알려 준다
 @MainActor
 final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
@@ -23,7 +24,7 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    /// 최근 1분 안에 확인했으면 건너뛴다 (force 면 항상). 설정 창·메뉴를 열 때마다 부른다
+    /// 최근 1분 안에 확인했으면 건너뛴다 (force 면 항상)
     func check(force: Bool = false) async {
         if !force, let lastCheck, Date().timeIntervalSince(lastCheck) < 60 { return }
         guard phase != .downloading else { return }
@@ -35,6 +36,25 @@ final class AppUpdater: ObservableObject {
             phase = .failed(error.localizedDescription)
         }
         lastCheck = Date()
+    }
+
+    /// 메뉴의 "업데이트 확인…": 바로 확인해서 새 버전이 있으면 업데이트 창, 없으면 최신이라고 알림
+    func checkManually() {
+        Task {
+            await check(force: true)
+            if available != nil { install(); return }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            if case .failed(let e) = phase {
+                alert.alertStyle = .warning
+                alert.messageText = "업데이트를 확인하지 못했습니다"
+                alert.informativeText = e
+            } else {
+                alert.messageText = "최신 버전입니다"
+                alert.informativeText = "DragOn v\(current)"
+            }
+            alert.runModal()
+        }
     }
 
     /// 새 버전 내용을 보여주고 동의하면 받아서 바꿔 끼우고 다시 켠다

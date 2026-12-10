@@ -9,6 +9,11 @@ enum MainMenu {
 
         let app = NSMenu()
         app.addItem(withTitle: "DragOn에 관하여", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let check = MenuAction { Task { @MainActor in AppUpdater.shared.checkManually() } }
+        let ci = NSMenuItem(title: "업데이트 확인…", action: #selector(MenuAction.fire), keyEquivalent: "")
+        ci.target = check
+        ci.representedObject = check  // 메뉴 항목이 대상 객체를 붙잡아 두게
+        app.addItem(ci)
         app.addItem(.separator())
         app.addItem(withTitle: "DragOn 가리기", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())
