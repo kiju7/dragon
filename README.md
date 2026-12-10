@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/menu.png" width="440" alt="원형 메뉴">
+  <img src="assets/demo.gif" width="600" alt="파일을 끌다가 Shift → 경로 복사">
 </p>
 
 ## 설치
