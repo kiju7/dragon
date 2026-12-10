@@ -307,7 +307,8 @@ struct SettingsView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
         }
-        .frame(minWidth: 760, minHeight: 580)
+        // 탭 막대는 항상 맨 위에 (내용이 창보다 커도 위로 밀려 올라가지 않게)
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 650, maxHeight: .infinity, alignment: .top)
         .overlay { HotkeyCapture(model: model) }
         .tint(Brand.color)
         .ignoresSafeArea()
@@ -319,8 +320,7 @@ struct SettingsView: View {
         return Button {
             withAnimation(.easeOut(duration: 0.15)) { tab = t }
         } label: {
-            Label(t.rawValue, systemImage: t.icon)
-                .font(.system(size: 12.5, weight: on ? .semibold : .medium))
+            SteadyLabel(title: t.rawValue, icon: t.icon, size: 12.5, on: on)
                 .padding(.horizontal, 14).padding(.vertical, 7)
                 .foregroundStyle(on ? Color.white : Color.white.opacity(0.75))
                 .background(Capsule().fill(on ? Brand.color : Color.clear))
@@ -328,6 +328,21 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+    }
+}
+
+/// 고르면 굵어지는 탭 글자. 폭은 항상 굵은 글자 기준이라 골라도 옆 탭이 밀리지 않는다
+struct SteadyLabel: View {
+    let title: String
+    let icon: String
+    let size: CGFloat
+    let on: Bool
+
+    var body: some View {
+        ZStack {
+            Label(title, systemImage: icon).font(.system(size: size, weight: .semibold)).hidden()
+            Label(title, systemImage: icon).font(.system(size: size, weight: on ? .semibold : .medium))
+        }
     }
 }
 
@@ -432,9 +447,8 @@ struct RingEditor: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.key = k }
                     if k == .launcher, model.shortcuts.isEmpty { model.loadShortcuts() }
                 } label: {
-                    Label(k == .launcher ? "실행 메뉴" : "파일 메뉴",
-                          systemImage: k == .launcher ? "sparkles" : "doc.on.doc")
-                        .font(.system(size: 12, weight: on ? .semibold : .medium))
+                    SteadyLabel(title: k == .launcher ? "실행 메뉴" : "파일 메뉴",
+                                icon: k == .launcher ? "sparkles" : "doc.on.doc", size: 12, on: on)
                         .padding(.horizontal, 14).padding(.vertical, 6)
                         .foregroundStyle(on ? Color.white : Color.white.opacity(0.7))
                         .background(Capsule().fill(on ? Brand.color : Color.clear))

@@ -23,9 +23,9 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    /// 최근 10분 안에 확인했으면 건너뛴다 (force 면 항상)
+    /// 최근 1분 안에 확인했으면 건너뛴다 (force 면 항상). 설정 창·메뉴를 열 때마다 부른다
     func check(force: Bool = false) async {
-        if !force, let lastCheck, Date().timeIntervalSince(lastCheck) < 600 { return }
+        if !force, let lastCheck, Date().timeIntervalSince(lastCheck) < 60 { return }
         guard phase != .downloading else { return }
         phase = .checking
         do {

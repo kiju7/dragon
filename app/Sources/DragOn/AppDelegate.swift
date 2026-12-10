@@ -328,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        Task { await AppUpdater.shared.check() }  // 다음에 메뉴를 열 때 반영
         if let rel = AppUpdater.shared.available {
             menu.addItem(withTitle: "업데이트 v\(rel.version) 설치…", action: #selector(installUpdate), keyEquivalent: "").target = self
             menu.addItem(.separator())
@@ -358,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if recording { self?.hotkeys.clear() } else { self?.applyHotkeys() }
             }
             // 결과 창과 같은 모양: 제목 막대 없이 유리 배경, 신호등 버튼은 왼쪽 위
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 620),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 660),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "DragOn 설정"
@@ -367,12 +368,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.appearance = NSAppearance(named: .darkAqua)
             w.isOpaque = false
             w.backgroundColor = .clear
-            w.minSize = NSSize(width: 760, height: 580)
+            w.minSize = NSSize(width: 760, height: 650)
             w.contentView = GlassBackground.make(cornerRadius: 26, content: NSHostingView(rootView: SettingsView(model: model)))
             w.isReleasedWhenClosed = false
             settingsWindow = w
             settingsModel = model
+            // 설정 창을 닫으면 다시 메뉴 막대 전용 앱으로 (Dock 아이콘·상단 앱 메뉴 숨김)
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                NSApp.setActivationPolicy(.accessory)
+            }
         }
+        // 설정 창이 열려 있는 동안은 일반 앱처럼: 화면 맨 위 메뉴 막대에 DragOn 이름과 메뉴가 보이고 Dock 에도 나옴
+        NSApp.setActivationPolicy(.regular)
         settingsModel?.reloadInstalled()
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.center()

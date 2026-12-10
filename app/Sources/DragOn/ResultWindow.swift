@@ -619,8 +619,11 @@ private struct SegmentButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: on ? .semibold : .regular))
+            // 폭은 항상 굵은 글자 기준 (고를 때 옆 버튼이 밀리지 않게)
+            ZStack {
+                Text(title).font(.system(size: 11.5, weight: .semibold)).hidden()
+                Text(title).font(.system(size: 11.5, weight: on ? .semibold : .regular))
+            }
                 .foregroundStyle(.white.opacity(on ? 1 : 0.6))
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Color.white.opacity(on ? 0.2 : 0), in: Capsule())

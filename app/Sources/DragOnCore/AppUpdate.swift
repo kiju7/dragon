@@ -38,6 +38,7 @@ public enum AppUpdate {
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("DragOn", forHTTPHeaderField: "User-Agent")
+        req.cachePolicy = .reloadIgnoringLocalCacheData  // 방금 올린 릴리즈도 바로 보이게
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode == 404 { return nil }  // 릴리즈가 아직 없음
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
