@@ -7,6 +7,11 @@
 <p align="center">파일을 끌다가 Shift를 누르면 원형 메뉴가 뜨는 macOS 앱입니다.<br>칸에 놓으면 그 칸에 넣어 둔 기능이 파일에 실행됩니다.</p>
 
 <p align="center">
+  <a href="https://github.com/kiju7/dragon/releases/latest/download/DragOn.dmg"><img src="https://img.shields.io/badge/%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="macOS용 다운로드"></a>
+  <a href="https://github.com/kiju7/dragon/releases/latest"><img src="https://img.shields.io/github/v/release/kiju7/dragon?style=for-the-badge&label=%EC%B5%9C%EC%8B%A0&color=333" alt="최신 버전"></a>
+</p>
+
+<p align="center">
   <img src="assets/menu.png" width="440" alt="원형 메뉴">
 </p>
 
@@ -14,7 +19,7 @@
 
 macOS 15 이상에서 돌아갑니다.
 
-1. **[DragOn.dmg 내려받기](https://github.com/kiju7/dragon/releases/latest/download/DragOn.dmg)** (항상 최신 버전)
+1. 위의 **다운로드** 버튼으로 DragOn.dmg 를 받습니다 (항상 최신 버전).
 2. DMG를 열고 DragOn을 응용 프로그램 폴더로 끌어다 놓습니다.
 3. 응용 프로그램 폴더에서 DragOn을 엽니다.
 
