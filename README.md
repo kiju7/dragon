@@ -37,7 +37,7 @@ open dist/DragOn.app
 ## 사용
 
 <p align="center">
-  <img src="assets/demo.gif" width="640" alt="파일을 끌다가 Shift → 경로 복사 → Shift 한 번 더 → 상대 경로">
+  <img src="assets/demo-copy-path.gif" width="640" alt="파일을 끌다가 Shift → 경로 복사 → Shift 한 번 더 → 상대 경로">
 </p>
 
 파일을 끌다가 ⇧ → "경로 복사"에서 ⇧ 한 번 더 → "상대 경로"에 놓으면 `docs/test.pdf` 가 복사됩니다.

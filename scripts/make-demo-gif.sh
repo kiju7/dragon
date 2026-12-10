@@ -6,7 +6,7 @@
 # 환경 변수: RADIUS (녹화 픽셀 기준 창 모서리 반경, 기본 48 = 레티나 24pt), PAD (둘레 여백, 기본 56), FPS (기본 30)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IN="$1"; OUT="${2:-$ROOT/assets/demo.gif}"; WIDTH="${3:-720}"
+IN="$1"; OUT="${2:-$ROOT/assets/demo-copy-path.gif}"; WIDTH="${3:-720}"
 R="${RADIUS:-48}"; PAD="${PAD:-56}"; FPS="${FPS:-30}"
 
 IFS=x read -r W H < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$IN")
