@@ -539,6 +539,7 @@ private struct PreviewCard: View {
                 case .pdf: PDFDocPreview(url: url)
                 case .image: ImagePreview(url: url)
                 case .word(let type): WordPreview(url: url, type: type)
+                case .textHead: TextHeadPreview(url: url)
                 case .other: FilePreview(url: url)
                 }
             } else {
@@ -653,13 +654,16 @@ private struct PagerButton: View {
 /// 원본을 무엇으로 보여줄지. 훑어보기 화면은 다른 프로세스가 그려서 이 창 안에서는 휠이 먹지 않으므로,
 /// PDF·이미지·rtf·odt 는 앱 안에서 직접 그린다 (docx·doc 는 그림·도형 때문에 훑어보기로)
 private enum PreviewKind {
-    case pdf, image, word(NSAttributedString.DocumentType), other
+    case pdf, image, word(NSAttributedString.DocumentType), textHead, other
 
     init(_ url: URL) {
         let ext = url.pathExtension.lowercased()
+        let ut = UTType(filenameExtension: ext)
         if ext == "pdf" { self = .pdf }
         else if let t = WordPreview.documentType(for: url) { self = .word(t) }
-        else if let ut = UTType(filenameExtension: ext), ut.conforms(to: .image) { self = .image }
+        else if let ut, ut.conforms(to: .image) { self = .image }
+        // 큰 글자 파일은 앞부분만. HTML 은 훑어보기가 웹 페이지 모양으로 보여주므로 그대로 둔다
+        else if let ut, ut.conforms(to: .text), !ut.conforms(to: .html), TextHeadPreview.isLarge(url) { self = .textHead }
         else { self = .other }
     }
 }
@@ -847,6 +851,75 @@ private struct WordPreview: NSViewRepresentable {
     }
 }
 
+/// 큰 글자 파일(JSON·로그·CSV 등): 앞부분만 직접 보여준다.
+/// 훑어보기는 파일 전체를 화면 담당 스레드에서 그려서, 줄바꿈 없는 10MB JSON 이면 4초 넘게 창 전체가 멈춘다
+/// (그동안 이미 도착한 결과도 못 띄움)
+private struct TextHeadPreview: NSViewRepresentable {
+    let url: URL
+    static let limit = 256 * 1024
+
+    static func isLarge(_ url: URL) -> Bool {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return size > limit
+    }
+
+    /// 앞부분 바이트 → 글자. UTF-8(BOM 포함) → UTF-16(BOM) → 한글 윈도(CP949·EUC-KR) 순으로 시도.
+    /// 잘라 읽어서 끝에 글자 조각이 걸릴 수 있으므로 끝 몇 바이트는 버려 가며 맞춰 본다
+    static func decode(_ data: Data) -> String {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data.prefix(data.count & ~1), encoding: .utf16) ?? String(decoding: data, as: UTF8.self)
+        }
+        let cp949 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.dosKorean.rawValue)))
+        for enc in [String.Encoding.utf8, cp949] {
+            for cut in 0...3 where data.count > cut {
+                if let s = String(data: data.dropLast(cut), encoding: enc) { return s }
+            }
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    final class Coordinator { var loaded: URL? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let sv = NSTextView.scrollableTextView()
+        sv.drawsBackground = false
+        sv.scrollerStyle = .overlay
+        let tv = sv.documentView as! NSTextView
+        tv.isEditable = false
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 14, height: 14)
+        return sv
+    }
+
+    func updateNSView(_ sv: NSScrollView, context: Context) {
+        guard context.coordinator.loaded != url, let tv = sv.documentView as? NSTextView else { return }
+        context.coordinator.loaded = url
+        let url = url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let h = try? FileHandle(forReadingFrom: url)
+            let data = (try? h?.read(upToCount: Self.limit)) ?? nil
+            try? h?.close()
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let head = data.map(Self.decode) ?? "이 파일을 열 수 없습니다"
+            let mb = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+            DispatchQueue.main.async {
+                guard context.coordinator.loaded == url else { return }
+                let out = NSMutableAttributedString(string: head, attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+                    .foregroundColor: NSColor.white.withAlphaComponent(0.85),
+                ])
+                out.append(NSAttributedString(string: "\n\n… 앞부분 \(Self.limit / 1024)KB 만 보여줍니다 (전체 \(mb))", attributes: [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                    .foregroundColor: NSColor.white.withAlphaComponent(0.5),
+                ]))
+                tv.textStorage?.setAttributedString(out)
+            }
+        }
+    }
+}
+
 /// 그 밖의 원본은 훑어보기(QLPreviewView)로 (docx·doc·HWP 등 macOS 훑어보기가 아는 형식)
 private struct FilePreview: NSViewRepresentable {
     let url: URL
@@ -998,7 +1071,7 @@ private struct PlainText: NSViewRepresentable {
                     out.append(NSAttributedString(string: "────────  \(i + 1)쪽  ────────\n\n", attributes: sep))
                 }
                 starts.append(out.length)
-                out.append(NSAttributedString(string: p, attributes: body))
+                out.append(Self.wrapped(p, body: body))
             }
             c.starts = starts
             tv.textStorage?.setAttributedString(out)
@@ -1013,6 +1086,30 @@ private struct PlainText: NSViewRepresentable {
     static func dismantleNSView(_ sv: NSScrollView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
     }
+
+    /// 아주 긴 줄(줄바꿈 없는 JSON 등)은 화면에서만 잘게 나눈다. 나눈 자리의 줄바꿈은 복사에서 빠진다(.pageBreak).
+    /// 문단 하나가 수 MB 면 글자 상자가 그 문단을 한 번에 배치하느라 수 초 동안 창이 멈춘다 (10MB: 5.7초 → 0.07초)
+    static func wrapped(_ text: String, body: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let limit = MarkdownHTML.longPara
+        guard text.utf8.count > limit else { return NSAttributedString(string: text, attributes: body) }
+        var soft = body
+        soft[.pageBreak] = true
+        let out = NSMutableAttributedString()
+        var buf = ""  // 이어 붙일 보통 글자 (조각마다 따로 붙이면 줄 많은 문서에서 느림)
+        for (i, line) in text.components(separatedBy: "\n").enumerated() {
+            if i > 0 { buf += "\n" }
+            guard line.utf8.count > limit / 2 else { buf += line; continue }
+            for (j, piece) in MarkdownHTML.cut(line, max: limit / 2).enumerated() {
+                if j > 0 {
+                    out.append(NSAttributedString(string: buf, attributes: body)); buf = ""
+                    out.append(NSAttributedString(string: "\n", attributes: soft))
+                }
+                buf += piece
+            }
+        }
+        out.append(NSAttributedString(string: buf, attributes: body))
+        return out
+    }
 }
 
 /// 미리 띄워 둔 웹 화면. 웹 화면은 처음 띄울 때 뒤에서 프로세스 여러 개가 새로 떠서 0.3~0.8초 걸리므로,
@@ -1020,14 +1117,14 @@ private struct PlainText: NSViewRepresentable {
 /// 캐시 저장소도 하나를 같이 써서 네트워크 프로세스를 창마다 새로 띄우지 않는다 (디스크에는 남기지 않음)
 enum WebWarmer {
     private static let store = WKWebsiteDataStore.nonPersistent()
-    private static var spare: WKWebView?
+    private static var spare: PreviewWebView?
 
-    private static func make() -> WKWebView {
+    private static func make() -> PreviewWebView {
         let cfg = WKWebViewConfiguration()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = false
         cfg.websiteDataStore = store
         cfg.userContentController = WKUserContentController()
-        let v = WKWebView(frame: .zero, configuration: cfg)
+        let v = PreviewWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")  // 카드 배경이 비치도록
         v.loadHTMLString("<html></html>", baseURL: nil)  // 빈 쪽을 열어 그리기 프로세스까지 띄워 둔다
         return v
@@ -1038,11 +1135,38 @@ enum WebWarmer {
     }
 
     /// 미리 띄운 것을 내준다 (없으면 새로). 다음 창을 위해 잠시 뒤 또 하나 만들어 둔다
-    static func take() -> WKWebView {
+    static func take() -> PreviewWebView {
         let v = spare ?? make()
         spare = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { prewarm() }
         return v
+    }
+}
+
+/// 서식 미리보기 웹 화면. 아주 큰 결과에서 ⌘A 를 웹 화면에 맡기면 화면 밖에 미뤄 둔 내용까지
+/// 전부 그리느라 10초 넘게 멈추므로, 큰 결과일 때는 "모두 선택"을 앱이 받아 화면만 선택된 색으로 칠한다.
+/// ⌘C 는 원래 결과 창의 "결과 복사" 단축키라 결과 전체가 복사된다. 클릭하면 칠한 것이 풀린다
+final class PreviewWebView: WKWebView {
+    static let bigDocument = 1_000_000
+    /// 큰 결과인지 (작은 결과는 웹 화면의 보통 모두 선택)
+    var isBig = false { didSet { setAllSelected(false) } }
+    private var allSelected = false
+
+    private func setAllSelected(_ on: Bool) {
+        guard on != allSelected else { return }
+        allSelected = on
+        let js = on ? "window.getSelection().removeAllRanges(); document.body.classList.add('allsel')"
+                    : "document.body && document.body.classList.remove('allsel')"
+        evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        if isBig { setAllSelected(true) } else { super.selectAll(sender) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        setAllSelected(false)
+        super.mouseDown(with: event)
     }
 }
 
@@ -1062,6 +1186,23 @@ private struct MarkdownWeb: NSViewRepresentable {
         for (var k = 0; k < s.length; k++) { if (s[k].getBoundingClientRect().top <= 60) i = k; }
         return i;
       }
+      // 화면 밖 묶음의 높이 어림값을 맞춘다: 첫 화면에 그려진 묶음의 바이트당 높이로 나머지를 계산
+      // (글자 수로만 어림하면 30% 넘게 틀려서 처음 스크롤할 때 스크롤바 길이가 계속 바뀐다)
+      // 웹 화면 크기가 정해지기 전에 재면 높이가 엉뚱하게 나와 내용이 안 보이므로, 크기가 정상일 때만,
+      // 페이지를 다 읽고 한 번 그린 뒤에 잰다. 바이트당 높이가 말이 안 되면 쓰지 않는다
+      function fit(){
+        if (innerWidth < 200 || innerHeight < 100) return;
+        var cs = document.querySelectorAll('.ck'), best = 0;
+        for (var i = 0; i < cs.length && i < 4; i++) {
+          var b = +cs[i].dataset.b, r = cs[i].getBoundingClientRect();
+          if (b > 2000 && r.top < innerHeight) best = r.height / b;
+        }
+        if (!(best > 0.02 && best < 2)) return;
+        for (var k = 0; k < cs.length; k++)
+          cs[k].style.containIntrinsicSize = 'auto ' + Math.max(24, Math.round(cs[k].dataset.b * best)) + 'px';
+      }
+      window.addEventListener('load', function(){ requestAnimationFrame(function(){ requestAnimationFrame(fit); }); });
+      var rt; window.addEventListener('resize', function(){ clearTimeout(rt); rt = setTimeout(fit, 200); });
       window.addEventListener('scroll', function(){
         var i = cur();
         if (i !== last) { last = i; window.webkit.messageHandlers.page.postMessage(i); }
@@ -1125,6 +1266,7 @@ private struct MarkdownWeb: NSViewRepresentable {
         c.parent = self
         if c.shown != pages {
             c.shown = pages
+            (v as? PreviewWebView)?.isBig = pages.reduce(0) { $0 + $1.utf8.count } > PreviewWebView.bigDocument
             c.loaded = false
             c.navigation = v.loadHTMLString(MarkdownHTML.pages(pages), baseURL: nil)
         }

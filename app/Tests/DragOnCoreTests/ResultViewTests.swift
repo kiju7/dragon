@@ -158,3 +158,20 @@ final class ResultViewTests: XCTestCase {
         XCTAssertEqual(HotkeyAction("ring:launcher"), .ring(.launcher))
     }
 }
+
+/// 아주 긴 문단은 잘게 나뉘고, 화면 밖은 그리기를 미루는 묶음으로 감싸진다
+final class MarkdownLargeTests: XCTestCase {
+    func testLongParagraphIsSplitIntoChunks() {
+        let line = String(repeating: "가나다,\"x\":1 ", count: 60000)  // 줄바꿈 없는 긴 한 줄
+        let html = MarkdownHTML.page(line)
+        XCTAssertTrue(html.contains(#"<p class="pa">"#))
+        XCTAssertTrue(html.contains(#"<p class="pz">"#))
+        XCTAssertGreaterThan(html.components(separatedBy: #"<div class="ck""#).count, 3)
+        // 글자는 하나도 빠지거나 깨지지 않는다
+        let parts = MarkdownHTML.cut(line, max: 4000)
+        XCTAssertEqual(parts.joined(), line)
+        XCTAssertTrue(parts.allSatisfy { $0.utf8.count <= 4000 })
+        // 짧은 문단은 그대로
+        XCTAssertEqual(MarkdownHTML.render("짧은 글"), "<p>짧은 글</p>")
+    }
+}

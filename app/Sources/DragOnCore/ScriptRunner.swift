@@ -168,11 +168,18 @@ public enum ScriptRunner {
             while true {
                 let chunk = h.availableData
                 if chunk.isEmpty { break }
+                // 줄바꿈은 새로 온 조각에서만 찾는다. 앞부분까지 매번 다시 훑으면
+                // 아주 긴 한 줄(수 MB 결과)을 받을 때 조각 수 × 길이만큼 느려진다
+                guard chunk.contains(0x0A) else { buf.append(chunk); continue }
                 buf.append(chunk)
-                while let nl = buf.firstIndex(of: 0x0A) {
-                    handle(buf[buf.startIndex..<nl])
-                    buf.removeSubrange(buf.startIndex...nl)
+                var lineStart = buf.startIndex
+                var i = buf.endIndex - chunk.count
+                while let nl = buf[i...].firstIndex(of: 0x0A) {
+                    handle(buf[lineStart..<nl])
+                    lineStart = nl + 1
+                    i = lineStart
                 }
+                buf = Data(buf[lineStart...])
             }
             if !buf.isEmpty { handle(buf) }
             group.leave()
