@@ -358,6 +358,17 @@ struct RingEditor: View {
         .flatMap { Int($0) }.map { CardSlot(slot: $0) }
     /// 실행 메뉴의 '앱 추가…' 카드
     @State private var adding = false
+    /// 카드·팝업이 닫힌 때. 팝업 밖을 누르면 팝업이 먼저 닫히는데, 그 클릭이 칸·목록에도 전해져
+    /// 다른 팝업을 바로 여는 것을 막는다 (팝업이 열려 있을 때의 클릭은 닫기만 한다)
+    @State private var closedAt = Date.distantPast
+    private var justClosed: Bool { Date().timeIntervalSince(closedAt) < 0.35 }
+
+    private var cardBinding: Binding<CardSlot?> {
+        Binding(get: { card }, set: { if $0 == nil, card != nil { closedAt = Date() }; card = $0 })
+    }
+    private var addingBinding: Binding<Bool> {
+        Binding(get: { adding }, set: { if !$0, adding { closedAt = Date() }; adding = $0 })
+    }
 
     struct CardSlot: Identifiable { var slot: Int; var id: Int { slot } }
 
@@ -447,8 +458,8 @@ struct RingEditor: View {
         }
         .frame(width: Self.side, height: Self.side)
         // 칸을 누르면 그 칸 바깥쪽에 카드를 띄운다
-        .popover(item: $card, attachmentAnchor: .point(cardAnchor), arrowEdge: .trailing) { c in
-            SlotCard(model: model, slot: c.slot, launcher: launcher) { card = nil }
+        .popover(item: cardBinding, attachmentAnchor: .point(cardAnchor), arrowEdge: .trailing) { c in
+            SlotCard(model: model, slot: c.slot, launcher: launcher) { cardBinding.wrappedValue = nil }
         }
         // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다 (실행 메뉴만)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers, location in
@@ -592,7 +603,10 @@ struct RingEditor: View {
         .overlay(Circle().strokeBorder(hot || recording ? AnyShapeStyle(Brand.color) : AnyShapeStyle(Self.rim(hot: false)),
                                        lineWidth: hot || recording ? 2 : 1))
         .contentShape(Circle())
-        .onTapGesture { recording ? model.stopRecording() : model.startRecording(ringAction) }
+        .onTapGesture {
+            guard !justClosed else { return }
+            recording ? model.stopRecording() : model.startRecording(ringAction)
+        }
         .help(launcher ? "실행 메뉴만 여는 단축키 따로 정하기 (없으면 원형 메뉴 단축키를 파일 없이 눌렀을 때 열림)"
                        : "원형 메뉴를 여는 단축키 바꾸기 (파일을 끌면서 ⇧ 를 눌러도 열림)")
         .animation(.easeOut(duration: 0.15), value: hot)
@@ -634,7 +648,7 @@ struct RingEditor: View {
         .opacity(lifted ? 0.3 : 1)
         .contentShape(wedge)
         .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hot)
-        .onTapGesture { card = CardSlot(slot: i) }
+        .onTapGesture { if !justClosed { card = CardSlot(slot: i) } }
         .gesture(dragGesture(filled ? .slot(i) : nil, icon: SlotLook.symbol(item, ext), name: SlotLook.name(item, ext)))
     }
 
@@ -723,7 +737,7 @@ struct RingEditor: View {
             }
             ScrollView {
                 VStack(spacing: 6) {
-                    Button { adding = true } label: {
+                    Button { if !justClosed { adding = true } } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus.app").font(.system(size: 15)).frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
@@ -737,8 +751,8 @@ struct RingEditor: View {
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
-                    .popover(isPresented: $adding, arrowEdge: .leading) {
-                        SlotCard(model: model, slot: nil, launcher: true) { adding = false }
+                    .popover(isPresented: addingBinding, arrowEdge: .leading) {
+                        SlotCard(model: model, slot: nil, launcher: true) { addingBinding.wrappedValue = false }
                     }
                     ForEach(model.shortcuts, id: \.self) { name in shortcutRow(name) }
                     if model.shortcuts.isEmpty {
@@ -775,7 +789,7 @@ struct RingEditor: View {
         .opacity(drag?.source == .item(raw) ? 0.4 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture {
-            guard !inRing else { return }
+            guard !inRing, !justClosed else { return }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.shortcut(name)) }
         }
         .gesture(dragGesture(.item(raw), icon: "square.2.layers.3d.fill", name: name))
@@ -806,9 +820,9 @@ struct RingEditor: View {
             .fill(open ? Brand.color.opacity(0.25) : Color.white.opacity(0.05)))
         .opacity(lifted ? 0.4 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 10))
-        .onTapGesture { editing = open ? nil : e.id }
+        .onTapGesture { if !justClosed { editing = open ? nil : e.id } }
         .gesture(dragGesture(.item(e.id), icon: e.manifest.icon, name: e.manifest.name))
-        .popover(isPresented: Binding(get: { editing == e.id }, set: { if !$0 { editing = nil } }),
+        .popover(isPresented: Binding(get: { editing == e.id }, set: { if !$0, editing != nil { editing = nil; closedAt = Date() } }),
                  arrowEdge: .leading) {
             AcceptsEditor(model: model, ext: e)
         }

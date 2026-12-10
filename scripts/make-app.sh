@@ -2,7 +2,8 @@
 # DragOn.app 만들기 (기본 확장 포함) → dist/DragOn.app
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/dist/DragOn.app"
+# OUT: 앱을 만들 폴더 (기본 dist). 릴리즈는 dist/release 에 만들어 쓰던 앱을 건드리지 않는다
+APP="${OUT:-$ROOT/dist}/DragOn.app"
 VERSION="${VERSION:-$(cat "$ROOT/VERSION")}"
 
 "$ROOT/scripts/build-extensions.sh"
@@ -52,4 +53,4 @@ if [[ "$SIGN_ID" == "-" ]]; then
 else
   echo "서명: $SIGN_ID"
 fi
-du -sh "$APP" | awk '{print "→ dist/DragOn.app (" $1 ")"}'
+du -sh "$APP" | awk -v p="$APP" '{print "→ " p " (" $1 ")"}'

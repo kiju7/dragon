@@ -15,10 +15,12 @@ if gh release view "$TAG" --repo kiju7/dragon >/dev/null 2>&1; then
 fi
 [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || { echo "커밋하지 않은 변경이 있습니다"; exit 1; }
 
-VERSION="$VERSION" "$ROOT/scripts/make-app.sh"
-ZIP="$ROOT/dist/DragOn-$VERSION.zip"
+# 쓰고 있는 dist/DragOn.app 은 그대로 두고 dist/release 에 만든다 (앱 안 업데이트로 바꿔 끼울 수 있게)
+OUT="$ROOT/dist/release"
+VERSION="$VERSION" OUT="$OUT" "$ROOT/scripts/make-app.sh"
+ZIP="$OUT/DragOn-$VERSION.zip"
 rm -f "$ZIP"
-ditto -c -k --keepParent "$ROOT/dist/DragOn.app" "$ZIP"
+ditto -c -k --keepParent "$OUT/DragOn.app" "$ZIP"
 
 git -C "$ROOT" push origin HEAD
 gh release create "$TAG" "$ZIP" --repo kiju7/dragon --target "$(git -C "$ROOT" rev-parse HEAD)" \
