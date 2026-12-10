@@ -98,4 +98,54 @@ final class ExtraFilesTests: XCTestCase {
         partial.files = Array(entry.files!.prefix(1))
         do { _ = try await Registry.install(partial, indexURL: indexURL); XCTFail("목록이 달라도 설치됨") } catch {}
     }
+
+    /// 스토어 설치: 출처가 기록되고, Release 처럼 폴더 없는 이름(url)으로도 받는다
+    func testStoreInstallRecordsOriginAndFlatNames() async throws {
+        let dist = dir.appendingPathComponent("dist")
+        try FileManager.default.createDirectory(at: dist, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: try makeExtDir(), to: dist.appendingPathComponent("xt"))
+        var entry = try XCTUnwrap(Registry.buildIndex(distDirectory: dist, sourceBase: nil).extensions.first)
+        // Release 에 올린 모양: 모두 한 폴더, bin/tool → bin.tool
+        let flat = dir.appendingPathComponent("release")
+        try FileManager.default.createDirectory(at: flat, withIntermediateDirectories: true)
+        for (from, to) in [("xt/run.sh", "run.sh"), ("xt/bin/tool", "bin.tool"), ("xt/data.txt", "data.txt")] {
+            try FileManager.default.copyItem(at: dist.appendingPathComponent(from), to: flat.appendingPathComponent(to))
+        }
+        entry.file = "run.sh"
+        entry.files = entry.files?.map { var f = $0; f.url = f.path.replacingOccurrences(of: "/", with: "."); return f }
+
+        let origin = Origin(kind: .github, repo: "me/xt", isPrivate: true)
+        var asked: [String] = []
+        let ext = try await Registry.install(entry, origin: origin) { f in
+            let name = f.map { $0.url ?? $0.path } ?? entry.file
+            asked.append(name)
+            return try Data(contentsOf: flat.appendingPathComponent(name))
+        }
+        XCTAssertEqual(asked, ["run.sh", "bin.tool", "data.txt"])
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: ext.directory.appendingPathComponent("bin/tool").path))
+        XCTAssertEqual(try XCTUnwrap(Library.find("xt")).origin, origin)
+
+        // 같은 방식으로 받아도 실행 파일이 다르면 거부
+        do {
+            _ = try await Registry.install(entry, origin: origin) { f in
+                f == nil ? Data("echo evil".utf8) : try Data(contentsOf: flat.appendingPathComponent(f!.url!))
+            }
+            XCTFail("해시가 달라도 설치됨")
+        } catch {}
+
+        // 직접 설치한 확장은 출처가 없다
+        XCTAssertNil(try Library.install(fromDirectory: dist.appendingPathComponent("xt")).origin)
+        XCTAssertNil(try XCTUnwrap(Library.find("xt")).origin)
+    }
+
+    func testGitHubRepoDecoding() throws {
+        let json = """
+        {"full_name":"kiju7/image-ocr","description":"OCR","stargazers_count":3,"pushed_at":"2026-12-01T00:00:00Z",
+         "private":true,"html_url":"https://github.com/kiju7/image-ocr","topics":["dragon-extension"],"extra":1}
+        """
+        let r = try JSONDecoder().decode(GitHub.Repo.self, from: Data(json.utf8))
+        XCTAssertEqual(r.owner, "kiju7")
+        XCTAssertTrue(r.isPrivate)
+        XCTAssertEqual(r.stars, 3)
+    }
 }

@@ -171,13 +171,40 @@ public struct InstalledExtension: Sendable, Identifiable {
     public var id: String { manifest.id }
     public let manifest: Manifest
     public let directory: URL
+    /// 어디서 받아 설치했는지 (없으면 직접 설치한 것)
+    public var origin: Origin? = nil
     /// 실행 파일 (extension.wasm 또는 스크립트)
     public var payloadURL: URL { directory.appendingPathComponent(manifest.payloadName) }
 
     public static func load(from dir: URL) throws -> InstalledExtension {
         let data = try Data(contentsOf: dir.appendingPathComponent("manifest.json"))
         let m = try JSONDecoder().decode(Manifest.self, from: data)
-        return InstalledExtension(manifest: m, directory: dir)
+        let origin = (try? Data(contentsOf: dir.appendingPathComponent(Origin.fileName)))
+            .flatMap { try? JSONDecoder().decode(Origin.self, from: $0) }
+        return InstalledExtension(manifest: m, directory: dir, origin: origin)
+    }
+}
+
+/// 확장을 받아 온 곳. 설치 폴더의 .origin.json 에 적어 둔다 (업데이트 확인·출처 표시용)
+public struct Origin: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable {
+        /// 공식 목록 (Config.registryURL)
+        case official
+        /// GitHub 저장소의 Release
+        case github
+    }
+    public static let fileName = ".origin.json"
+
+    public var kind: Kind
+    /// github: "소유자/저장소"
+    public var repo: String?
+    /// 비공개 저장소에서 받았는지
+    public var isPrivate: Bool
+
+    public init(kind: Kind, repo: String? = nil, isPrivate: Bool = false) {
+        self.kind = kind
+        self.repo = repo
+        self.isPrivate = isPrivate
     }
 }
 

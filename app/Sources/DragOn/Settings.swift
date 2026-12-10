@@ -6,12 +6,12 @@ final class SettingsModel: ObservableObject {
     @Published var config: Config
     @Published var installed: [InstalledExtension] = []
     @Published var key: RingKey = .shift
-    @Published var registry: [RegistryEntry] = []
     @Published var status = ""
     @Published var busy = false
     /// macOS 단축어 이름 목록 (실행 메뉴 편집 때 불러옴)
     @Published var shortcuts: [String] = []
-    private var registryBase: URL?
+    /// 확장 스토어 (공식 목록 + GitHub)
+    private(set) var store: StoreModel!
 
     /// 설정이 바뀌면 앱에 알린다
     var onChange: ((Config) -> Void)?
@@ -153,6 +153,7 @@ final class SettingsModel: ObservableObject {
     init(config: Config) {
         self.config = config
         reloadInstalled()
+        store = StoreModel(settings: self)
     }
 
     func reloadInstalled() { installed = Library.installed() }
@@ -226,25 +227,11 @@ final class SettingsModel: ObservableObject {
         do { try config.save(); onChange?(config) } catch { status = "저장 실패: \(error)" }
     }
 
-    @MainActor
-    func loadRegistry() async {
-        busy = true; defer { busy = false }
-        status = "목록 불러오는 중…"
-        do {
-            let (index, base) = try await Registry.fetch(config.registryURL)
-            registry = index.extensions
-            registryBase = base
-            status = "확장 \(index.extensions.count)개"
-            save()
-        } catch {
-            status = "불러오기 실패: \(error.localizedDescription)"
-        }
-    }
-
     /// 스크립트 확장은 설치 전에 무엇을 하는지 보여주고 동의를 받는다
     @MainActor
-    func confirmInstall(_ m: Manifest) -> Bool {
-        let items = m.consentItems
+    func confirmInstall(_ m: Manifest, unverified: String? = nil) -> Bool {
+        var items = m.consentItems
+        if let unverified { items.insert("공식 확장이 아닙니다. 출처: \(unverified)", at: 0) }
         guard !items.isEmpty else { return true }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -254,20 +241,6 @@ final class SettingsModel: ObservableObject {
         alert.addButton(withTitle: "설치")
         alert.addButton(withTitle: "취소")
         return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    @MainActor
-    func install(_ entry: RegistryEntry) async {
-        guard let base = registryBase, confirmInstall(entry.manifest) else { return }
-        busy = true; defer { busy = false }
-        do {
-            try await Registry.install(entry, indexURL: base)
-            reloadInstalled()
-            status = "설치 완료: \(entry.manifest.name)"
-            onChange?(config)
-        } catch {
-            status = "설치 실패: \(error.localizedDescription)"
-        }
     }
 
     func uninstall(_ id: String) {
@@ -1134,56 +1107,7 @@ struct HotkeyCapture: View {
     }
 }
 
-/// 공유 저장소(GitHub)의 확장 목록
-struct StoreView: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                TextField("index.json 주소", text: $model.config.registryURL)
-                    .textFieldStyle(.roundedBorder)
-                Button("불러오기") { Task { await model.loadRegistry() } }
-                    .disabled(model.busy)
-            }
-            List(model.registry) { entry in
-                let installed = model.ext(entry.id)
-                HStack(alignment: .top) {
-                    Image(systemName: entry.manifest.icon).frame(width: 20)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(entry.manifest.name)  ").bold()
-                            + Text("\(entry.manifest.version) · \(entry.manifest.kind.label) · \(entry.manifest.author) · \(max(1, entry.size / 1024)) KB")
-                            .foregroundColor(.secondary)
-                        Text(entry.manifest.description).font(.caption).foregroundStyle(.secondary)
-                        Text("권한: " + (entry.manifest.permissions.isEmpty ? "없음" : entry.manifest.permissions.joined(separator: ", ")))
-                            .font(.caption2).foregroundStyle(.tertiary)
-                        if entry.manifest.kind != .wasm {
-                            Text("⚠ 스크립트 확장: 설치 전에 내용을 확인하세요")
-                                .font(.caption2).foregroundStyle(.orange)
-                        }
-                        if let src = entry.source, let url = URL(string: src) {
-                            Link("소스 보기", destination: url).font(.caption2)
-                        }
-                    }
-                    Spacer()
-                    if installed?.manifest.version == entry.manifest.version {
-                        Text("설치됨").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Button(installed == nil ? "설치" : "업데이트") {
-                            Task { await model.install(entry) }
-                        }
-                        .disabled(model.busy)
-                    }
-                }
-            }
-            .glassList()
-            Text(model.status).font(.caption).foregroundStyle(.secondary)
-        }
-        .task { if model.registry.isEmpty { await model.loadRegistry() } }
-    }
-}
-
-private extension View {
+extension View {
     /// 목록 배경을 비워서 뒤의 유리·카드가 보이게, 테두리는 둥글게
     func glassList() -> some View {
         self.scrollContentBackground(.hidden)

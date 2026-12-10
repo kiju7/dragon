@@ -72,7 +72,8 @@ public enum Library {
         return []
     }
 
-    static func place(manifest: Manifest, payload: Data, extras: [ExtraFile] = []) throws -> InstalledExtension {
+    static func place(manifest: Manifest, payload: Data, extras: [ExtraFile] = [],
+                      origin: Origin? = nil) throws -> InstalledExtension {
         let fm = FileManager.default
         let dst = Paths.extensions.appendingPathComponent(manifest.id, isDirectory: true)
         let tmp = Paths.extensions.appendingPathComponent(".\(manifest.id).tmp", isDirectory: true)
@@ -89,9 +90,12 @@ public enum Library {
             try x.data.write(to: dst)
             try fm.setAttributes([.posixPermissions: x.executable ? 0o755 : 0o644], ofItemAtPath: dst.path)
         }
+        if let origin {
+            try enc.encode(origin).write(to: tmp.appendingPathComponent(Origin.fileName))
+        }
         try? fm.removeItem(at: dst)
         try fm.moveItem(at: tmp, to: dst)
-        return InstalledExtension(manifest: manifest, directory: dst)
+        return InstalledExtension(manifest: manifest, directory: dst, origin: origin)
     }
 
     public static func uninstall(_ id: String) throws {
