@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/dist/DragOn.app"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-$(cat "$ROOT/VERSION")}"
 
 "$ROOT/scripts/build-extensions.sh"
 (cd "$ROOT/app" && swift build -c release --product DragOn --quiet)

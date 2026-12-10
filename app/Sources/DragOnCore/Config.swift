@@ -80,6 +80,13 @@ public struct Config: Codable, Equatable, Sendable {
     public var glassTint: Double
 
     public static let defaultGlassTint = 0.5
+    /// 투명도 슬라이더 자석: 기본값에서 이 거리 안이면 기본값에 붙인다
+    public static let glassTintSnap = 0.03
+
+    public static func snapGlassTint(_ v: Double) -> Double {
+        let v = min(max(v, 0), 1)
+        return abs(v - defaultGlassTint) < glassTintSnap ? defaultGlassTint : v
+    }
 
     /// 처음 설정: ⌥ 를 빠르게 두 번 누르면 ⇧ 원형 메뉴, ⌥⌘O 로 이미지 OCR
     public static let defaultHotkeys: [String: Hotkey] = [

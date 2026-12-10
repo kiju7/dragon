@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.panel.hide() }
         }
         watcher.start()
+        AppUpdater.shared.start()
 
         // 화면 확인용 DRAGON_DEMO 값: ring, ring-png:<경로>, toast-png:<경로>, toast:<문구>,
         // settings, run:<id>:<파일,…>
@@ -325,13 +326,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 메뉴바 메뉴
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let rel = AppUpdater.shared.available {
+            menu.addItem(withTitle: "업데이트 v\(rel.version) 설치…", action: #selector(installUpdate), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "설정…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "확장 폴더 열기", action: #selector(openFolder), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
+
+    @MainActor @objc private func installUpdate() { AppUpdater.shared.install() }
 
     @objc private func openFolder() {
         try? FileManager.default.createDirectory(at: Paths.extensions, withIntermediateDirectories: true)

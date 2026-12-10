@@ -173,4 +173,20 @@ final class ExtraFilesTests: XCTestCase {
         try Library.ditto(["-c", "-k", "--keepParent", junk.path, junkZip.path])
         XCTAssertThrowsError(try Library.unpack(junkZip))
     }
+
+    func testGlassTintSnap() {
+        let d = Config.defaultGlassTint
+        XCTAssertEqual(Config.snapGlassTint(d + 0.02), d)
+        XCTAssertEqual(Config.snapGlassTint(d - 0.029), d)
+        XCTAssertEqual(Config.snapGlassTint(d + 0.05), d + 0.05)
+        XCTAssertEqual(Config.snapGlassTint(0), 0)
+        XCTAssertEqual(Config.snapGlassTint(1.2), 1)
+        // 끝에서 끝으로 끄는 동안 값이 뒤로 가지 않는다 (붙는 구간을 지나면 바로 원래 값)
+        var last = -1.0
+        for i in 0...100 {
+            let v = Config.snapGlassTint(Double(i) / 100)
+            XCTAssertGreaterThanOrEqual(v, last)
+            last = v
+        }
+    }
 }

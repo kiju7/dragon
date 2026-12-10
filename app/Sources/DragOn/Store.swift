@@ -180,7 +180,20 @@ final class StoreModel: ObservableObject {
         if item.isLocal { return .current }
         let same = e.origin == item.origin || (e.origin == nil && item.isOfficial)
         if !same { return .otherSource }
-        return e.manifest.version == item.manifest.version ? .current : .update
+        return Self.newer(item.manifest.version, than: e.manifest.version) ? .update : .current
+    }
+
+    /// a 가 b 보다 새 버전인가 (1.10.0 > 1.9.0 처럼 숫자로 비교)
+    static func newer(_ a: String, than b: String) -> Bool {
+        a.compare(b, options: .numeric) == .orderedDescending
+    }
+
+    /// 설치된 확장의 새 버전: 같은 곳(출처)에서 받을 수 있는 더 높은 버전
+    func update(for ext: InstalledExtension) -> Item? {
+        items.first { item in
+            guard item.manifest.id == ext.id, Self.newer(item.manifest.version, than: ext.manifest.version) else { return false }
+            return ext.origin == item.origin || (ext.origin == nil && item.isOfficial)
+        }
     }
 
     @MainActor

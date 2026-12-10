@@ -284,6 +284,10 @@ struct SettingsView: View {
                     .padding(4)
                     .glassCapsule()
                 }
+                // 오른쪽 끝: 앱 버전 / 업데이트
+                AppVersionBadge()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 22)
             }
             .frame(height: 64)
             .padding(.top, 6)
@@ -349,6 +353,13 @@ struct RingEditor: View {
     @State private var drag: Drag?
     @State private var ringFrame: CGRect = .zero
     @State private var editing: String?  // 받는 확장자를 고치는 중인 확장 id
+    /// 칸을 눌러 띄운 카드 (어느 칸인지)
+    @State private var card: CardSlot? = ProcessInfo.processInfo.environment["DRAGON_DEMO_CARD"]
+        .flatMap { Int($0) }.map { CardSlot(slot: $0) }
+    /// 실행 메뉴의 '앱 추가…' 카드
+    @State private var adding = false
+
+    struct CardSlot: Identifiable { var slot: Int; var id: Int { slot } }
 
     struct Drag {
         /// item: 목록에서 끌어 온 칸 값 (SlotItem.raw)
@@ -395,6 +406,8 @@ struct RingEditor: View {
         .coordinateSpace(name: Self.space)
         .overlay(alignment: .topLeading) { dragChip }
         .onDisappear { model.stopRecording() }
+        // 설치된 확장의 새 버전을 알아보려고 스토어 목록을 미리 읽는다
+        .task { await model.store.loadOnce() }
     }
 
     // MARK: 원형
@@ -433,8 +446,13 @@ struct RingEditor: View {
             center
         }
         .frame(width: Self.side, height: Self.side)
-        // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다
+        // 칸을 누르면 그 칸 바깥쪽에 카드를 띄운다
+        .popover(item: $card, attachmentAnchor: .point(cardAnchor), arrowEdge: .trailing) { c in
+            SlotCard(model: model, slot: c.slot, launcher: launcher) { card = nil }
+        }
+        // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다 (실행 메뉴만)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers, location in
+            guard launcher else { return false }
             let c = CGPoint(x: Self.side / 2, y: Self.side / 2)
             guard let i = RingGeometry.index(at: location, center: c, inner: Self.inner, outer: Self.outer, count: slots.count),
                   let p = providers.first else { return false }
@@ -479,19 +497,40 @@ struct RingEditor: View {
     /// 끄는 동안 이 창 유리와 원형 메뉴에 바로 반영하고, 손을 뗄 때 저장
     private var glassSlider: some View {
         let reduced = GlassTint.reducesTransparency
+        let base = Config.defaultGlassTint
+        let isDefault = abs(model.config.glassTint - base) < 0.001
         return HStack(spacing: 8) {
             Image(systemName: "circle.dashed")
             Slider(value: Binding(
                 get: { model.config.glassTint },
-                set: { model.config.glassTint = $0; GlassTint.value = $0 }
+                set: { v in
+                    // 기본값 근처는 기본값에 붙인다 (붙는 순간 트랙패드 진동)
+                    let snapped = Config.snapGlassTint(v)
+                    if snapped == base, model.config.glassTint != base {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    }
+                    model.config.glassTint = snapped
+                    GlassTint.value = snapped
+                }
             ), in: 0...1) { editing in
                 if !editing { model.save() }
             }
             .controlSize(.small)
             .frame(width: 130)
+            // 기본값 눈금 (기본값 0.5 = 트랙 가운데)
+            .overlay(alignment: .bottom) {
+                Capsule().fill(Color.white.opacity(isDefault ? 0.25 : 0.55))
+                    .frame(width: 1.5, height: 5)
+                    .offset(x: CGFloat(base - 0.5) * 116, y: 3)
+                    .allowsHitTesting(false)
+            }
             .disabled(reduced)
             .accessibilityLabel("투명도")
             Image(systemName: "circle.fill")
+        }
+        // 되돌리기는 우클릭 메뉴로만 (버튼이 나타났다 사라지면 폭이 바뀌어 끄는 중에 슬라이더가 밀림)
+        .contextMenu {
+            Button("기본값으로 되돌리기", action: resetGlass).disabled(isDefault || reduced)
         }
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -499,6 +538,22 @@ struct RingEditor: View {
         .glassCapsule()
         .help(reduced ? "투명도: 시스템 설정 > 손쉬운 사용 > 디스플레이의 '투명도 줄이기'가 켜져 있어 조절할 수 없어요"
                       : "투명도: 원형 메뉴와 창 유리가 얼마나 비쳐 보일지")
+    }
+
+    private func resetGlass() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            model.config.glassTint = Config.defaultGlassTint
+            GlassTint.value = Config.defaultGlassTint
+        }
+        model.save()
+    }
+
+    /// 카드가 붙을 자리: 누른 칸 가운데. 카드는 항상 오른쪽(설치된 확장 목록 쪽)으로 연다
+    /// (창이 화면 왼쪽 끝에 있으면 왼쪽으로 연 카드가 잘리기 때문)
+    private var cardAnchor: UnitPoint {
+        guard let i = card?.slot else { return .center }
+        let o = offset(i)
+        return UnitPoint(x: 0.5 + o.width / Self.side, y: 0.5 + o.height / Self.side)
     }
 
     /// i 번째 칸 가운데 (원 중심 기준). lift 만큼 바깥으로
@@ -579,71 +634,8 @@ struct RingEditor: View {
         .opacity(lifted ? 0.3 : 1)
         .contentShape(wedge)
         .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hot)
-        .onTapGesture { slotMenu(i, item, ext) }
+        .onTapGesture { card = CardSlot(slot: i) }
         .gesture(dragGesture(filled ? .slot(i) : nil, icon: SlotLook.symbol(item, ext), name: SlotLook.name(item, ext)))
-    }
-
-    private func slotMenu(_ i: Int, _ item: SlotItem, _ ext: InstalledExtension?) {
-        let menu = NSMenu()
-        func add(_ title: String, _ symbol: String? = nil, _ run: @escaping () -> Void) {
-            let mi = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
-            let target = MenuAction(run)
-            mi.target = target
-            mi.representedObject = target
-            if let symbol { mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-            menu.addItem(mi)
-        }
-        func header(_ title: String) {
-            let h = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            h.isEnabled = false
-            menu.addItem(h)
-        }
-        if item != .empty {
-            if let ext {
-                let label = model.config.hotkeys[ext.id]?.label
-                add(label.map { "단축키 바꾸기 (지금 \($0))" } ?? "단축키 설정", "keyboard") { model.startRecording(ext.id) }
-                if label != nil { add("단축키 지우기", "xmark.circle") { model.setHotkey(ext.id, nil) } }
-                menu.addItem(.separator())
-            }
-            add("비우기", "minus.circle") { withAnimation(.easeOut(duration: 0.2)) { model.assign(i, "") } }
-        } else {
-            if !launcher {
-                header("이 칸에 넣을 확장")
-                for e in model.installed {
-                    let already = slots.contains(e.id)
-                    add(e.manifest.name + (already ? "  (다른 칸에서 옮김)" : ""), e.manifest.icon) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { _ = model.drop("item:\(e.id)", to: i) }
-                    }
-                }
-                if model.installed.isEmpty { add("설치된 확장이 없습니다") {} }
-                menu.addItem(.separator())
-            }
-            add("앱 고르기…", "app") { model.pickApp(into: i) }
-            // 단축어는 하위 메뉴로 (목록을 그때 읽음)
-            let sub = NSMenu()
-            let list = Shortcuts.list()
-            for name in list {
-                let mi = NSMenuItem(title: name, action: #selector(MenuAction.fire), keyEquivalent: "")
-                let target = MenuAction {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.place(.shortcut(name), at: i) }
-                }
-                mi.target = target
-                mi.representedObject = target
-                sub.addItem(mi)
-            }
-            if list.isEmpty { sub.addItem(withTitle: "단축어가 없습니다", action: nil, keyEquivalent: "") }
-            let si = NSMenuItem(title: "단축어", action: nil, keyEquivalent: "")
-            si.image = NSImage(systemSymbolName: "square.2.layers.3d.fill", accessibilityDescription: nil)
-            si.submenu = sub
-            menu.addItem(si)
-        }
-        if slots.count > Config.minSlots {
-            menu.addItem(.separator())
-            add("칸 없애기", "trash") {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.removeSlot(at: i) }
-            }
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     // MARK: 끌기
@@ -731,7 +723,7 @@ struct RingEditor: View {
             }
             ScrollView {
                 VStack(spacing: 6) {
-                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.pickApp() } } label: {
+                    Button { adding = true } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus.app").font(.system(size: 15)).frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
@@ -745,6 +737,9 @@ struct RingEditor: View {
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
+                    .popover(isPresented: $adding, arrowEdge: .leading) {
+                        SlotCard(model: model, slot: nil, launcher: true) { adding = false }
+                    }
                     ForEach(model.shortcuts, id: \.self) { name in shortcutRow(name) }
                     if model.shortcuts.isEmpty {
                         Text("단축어 앱에서 만든 단축어가 여기 보여요").font(.caption).foregroundStyle(.secondary).padding(8)
@@ -797,8 +792,10 @@ struct RingEditor: View {
                     Text(e.manifest.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                     Text(e.manifest.kind.label).font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
+                Text("v\(e.manifest.version)").font(.system(size: 10)).monospacedDigit().foregroundStyle(.tertiary)
             }
             Spacer(minLength: 4)
+            UpdateButton(store: model.store, ext: e)
             if inRing {
                 Image(systemName: "circle.circle.fill").font(.system(size: 11)).foregroundStyle(Brand.color)
                     .help("원형 메뉴에 들어 있음")
@@ -814,6 +811,29 @@ struct RingEditor: View {
         .popover(isPresented: Binding(get: { editing == e.id }, set: { if !$0 { editing = nil } }),
                  arrowEdge: .leading) {
             AcceptsEditor(model: model, ext: e)
+        }
+    }
+}
+
+/// 설치된 확장 목록의 '업데이트' 버튼 (스토어에 같은 출처의 새 버전이 있을 때만)
+struct UpdateButton: View {
+    @ObservedObject var store: StoreModel
+    let ext: InstalledExtension
+
+    var body: some View {
+        if let item = store.update(for: ext) {
+            Button {
+                Task { await store.install(item) }
+            } label: {
+                Text("업데이트 v\(item.manifest.version)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .foregroundStyle(.white)
+                    .background(Capsule().fill(Brand.color))
+            }
+            .buttonStyle(.plain)
+            .disabled(store.loading)
+            .help("\(item.sourceName) 에서 새 버전 받기")
         }
     }
 }
@@ -1028,6 +1048,8 @@ struct HotkeyEditor: View {
             }
         }
         .onDisappear { model.stopRecording() }
+        // 설치된 확장의 새 버전을 알아보려고 스토어 목록을 미리 읽는다
+        .task { await model.store.loadOnce() }
     }
 
     private func rowView(_ action: String, _ title: String, _ icon: String) -> some View {
