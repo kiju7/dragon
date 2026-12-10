@@ -66,7 +66,13 @@ final class AppUpdater: ObservableObject {
         alert.informativeText = "지금 버전: \(current)\n받은 뒤 앱이 다시 켜집니다."
         alert.addButton(withTitle: "업데이트")
         alert.addButton(withTitle: "나중에")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        alert.addButton(withTitle: "릴리즈 보기")
+        // 바뀐 내용은 알림에 싣지 않고, 궁금하면 릴리즈 페이지에서 본다
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: break
+        case .alertThirdButtonReturn: NSWorkspace.shared.open(rel.pageURL); return
+        default: return
+        }
         phase = .downloading
         Task {
             do {

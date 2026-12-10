@@ -90,10 +90,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var registryURL: String
     /// 전역 단축키: HotkeyAction.raw → 키. Finder에서 고른 파일(없으면 클립보드)에 적용
     public var hotkeys: [String: Hotkey]
-    /// 파일을 끌면서 누르면 원형 메뉴가 열리는 키 (nil: 끌어서 열지 않음)
+    /// 파일을 끌면서 누르면 원형 메뉴가 열리고, 메뉴에서 한 번 더 누르면 세부 동작이 펼쳐지는 키 (nil: 끌어서 열지 않음)
     public var dragKey: Hotkey? = DragKey.shift
-    /// 원형 메뉴가 떠 있을 때 누르면 올려 둔 칸의 세부 동작을 펼치는 키 (nil: 펼치지 않음)
-    public var expandKey: Hotkey? = DragKey.shift
     /// 확장별로 사용자가 바꾼 받는 확장자 (없으면 manifest 의 accepts)
     public var accepts: [String: [String]]
     /// 유리 불투명도: 0 투명(뒤가 잘 비침) ~ 1 불투명에 가깝게. 원형 메뉴·설정·결과 창 유리에 쓴다
@@ -220,7 +218,7 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     // [RingKey: …] 를 JSON 객체로 저장하기 위한 코딩
-    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts, glassTint, dragKey, expandKey }
+    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts, glassTint, dragKey }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -236,7 +234,6 @@ public struct Config: Codable, Equatable, Sendable {
         }
         // 항목이 없으면 기본 ⇧, null 이면 사용자가 지운 것
         dragKey = c.contains(.dragKey) ? (try? c.decode(Hotkey?.self, forKey: .dragKey)) ?? nil : DragKey.shift
-        expandKey = c.contains(.expandKey) ? (try? c.decode(Hotkey?.self, forKey: .expandKey)) ?? nil : DragKey.shift
         accepts = try c.decodeIfPresent([String: [String]].self, forKey: .accepts) ?? [:]
         glassTint = min(1, max(0, try c.decodeIfPresent(Double.self, forKey: .glassTint) ?? Self.defaultGlassTint))
     }
@@ -250,7 +247,6 @@ public struct Config: Codable, Equatable, Sendable {
         if !accepts.isEmpty { try c.encode(accepts, forKey: .accepts) }
         if glassTint != Self.defaultGlassTint { try c.encode(glassTint, forKey: .glassTint) }
         if dragKey != DragKey.shift { try c.encode(dragKey, forKey: .dragKey) }
-        if expandKey != DragKey.shift { try c.encode(expandKey, forKey: .expandKey) }
     }
 
     /// 이 키 조합을 이미 쓰는 동작 (자기 자신 제외)

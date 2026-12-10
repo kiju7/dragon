@@ -140,20 +140,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Library.find(id).map(config.effective)
     }
 
-    /// 파일을 끄는 도중 수정키를 눌렀을 때: 메뉴가 떠 있으면 펼치기 키로 세부 동작 펼치기/돌아가기,
-    /// 아니면 드래그 키로 원형 메뉴 열기 (두 키가 같으면 처음엔 열고, 한 번 더 누르면 펼친다)
+    /// 파일을 끄는 도중 끌 때 키를 눌렀을 때: 처음엔 원형 메뉴 열기, 떠 있으면 세부 동작 펼치기/돌아가기
     private func dragKeyPressed(_ key: UInt32, _ files: [URL]) {
-        let ringOpen = panel.isVisible && panel.alphaValue > 0.5 && !panel.radial.clickMode
-        if ringOpen {
-            if key == config.expandKey?.keyCode { panel.radial.toggleExpand() }
-        } else if key == config.dragKey?.keyCode {
+        guard key == config.dragKey.map({ DragKey.normalize($0.keyCode) }) else { return }
+        if panel.isVisible, panel.alphaValue > 0.5, !panel.radial.clickMode {
+            panel.radial.toggleExpand()
+        } else {
             openRing(.shift, files)
         }
     }
 
     private func openRing(_ key: RingKey, _ files: [URL], clickMode: Bool = false) {
         panel.radial.dragKey = config.dragKey
-        panel.radial.expandKey = config.expandKey
         let slots = slots(for: key, files: files)
         guard slots.contains(where: { !$0.isEmpty }) else {
             toast.show("\(key.label)가 비어 있습니다: 메뉴바 아이콘 → 설정에서 칸을 채워 주세요")
@@ -222,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 설정의 단축키를 등록한다. 설치되지 않은 확장의 단축키는 건너뛴다
     private func applyHotkeys() {
         // 파일을 끄는 도중에 지켜볼 키 (끌 때 키, 펼치기 키)
-        watcher.keys = Set([config.dragKey, config.expandKey].compactMap { $0.map { DragKey.normalize($0.keyCode) } })
+        watcher.keys = Set([config.dragKey].compactMap { $0.map { DragKey.normalize($0.keyCode) } })
         let installed = Set(Library.installed().map(\.id))
         let active = config.hotkeys.filter { action, _ in
             if case .run(let id) = HotkeyAction(action) { return installed.contains(id) }
