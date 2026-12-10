@@ -43,26 +43,20 @@ public struct Hotkey: Codable, Equatable, Sendable {
 ///   고른 파일이 없으면 실행 메뉴를 연다
 /// - "ring:launcher": 실행 메뉴를 바로 연다
 /// - 그 밖의 값: 그 id 의 확장을 고른 파일에 바로 실행
-/// 파일을 끄는 도중에 누르는 수정키 (원형 메뉴 열기 / 세부 동작 펼치기)
-public enum ModifierKey: String, Codable, CaseIterable, Sendable {
-    case shift, control, option, command
+/// 파일을 끄는 도중에 누르는 키 (원형 메뉴 열기 / 세부 동작 펼치기). Hotkey 의 keyCode 만 쓴다
+public enum DragKey {
+    /// 수정키 keyCode → 표시 이름 (왼쪽·오른쪽 키는 왼쪽 것으로 맞춤)
+    public static let modifiers: [UInt32: String] = [56: "⇧ Shift", 59: "⌃ Control", 58: "⌥ Option", 55: "⌘ Command", 63: "fn"]
+    static let rightSide: [UInt32: UInt32] = [60: 56, 62: 59, 61: 58, 54: 55]
 
-    public var symbol: String {
-        switch self {
-        case .shift: return "⇧"
-        case .control: return "⌃"
-        case .option: return "⌥"
-        case .command: return "⌘"
-        }
-    }
-    public var label: String {
-        switch self {
-        case .shift: return "⇧ Shift"
-        case .control: return "⌃ Control"
-        case .option: return "⌥ Option"
-        case .command: return "⌘ Command"
-        }
-    }
+    public static func normalize(_ keyCode: UInt32) -> UInt32 { rightSide[keyCode] ?? keyCode }
+    public static func isModifier(_ keyCode: UInt32) -> Bool { modifiers[normalize(keyCode)] != nil }
+    public static let shift = Hotkey(keyCode: 56, modifiers: 0, label: "⇧ Shift")
+}
+
+extension Hotkey {
+    /// 원형 메뉴 가운데처럼 좁은 곳에 쓰는 짧은 이름 ("⇧ Shift" → "⇧")
+    public var shortLabel: String { label.split(separator: " ").first.map(String.init) ?? label }
 }
 
 public enum HotkeyAction: Equatable, Sendable {
@@ -96,10 +90,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var registryURL: String
     /// 전역 단축키: HotkeyAction.raw → 키. Finder에서 고른 파일(없으면 클립보드)에 적용
     public var hotkeys: [String: Hotkey]
-    /// 파일을 끌면서 누르면 원형 메뉴가 열리는 키
-    public var dragKey: ModifierKey = .shift
-    /// 원형 메뉴가 떠 있을 때 누르면 올려 둔 칸의 세부 동작을 펼치는 키
-    public var expandKey: ModifierKey = .shift
+    /// 파일을 끌면서 누르면 원형 메뉴가 열리는 키 (nil: 끌어서 열지 않음)
+    public var dragKey: Hotkey? = DragKey.shift
+    /// 원형 메뉴가 떠 있을 때 누르면 올려 둔 칸의 세부 동작을 펼치는 키 (nil: 펼치지 않음)
+    public var expandKey: Hotkey? = DragKey.shift
     /// 확장별로 사용자가 바꾼 받는 확장자 (없으면 manifest 의 accepts)
     public var accepts: [String: [String]]
     /// 유리 불투명도: 0 투명(뒤가 잘 비침) ~ 1 불투명에 가깝게. 원형 메뉴·설정·결과 창 유리에 쓴다
@@ -240,8 +234,9 @@ public struct Config: Codable, Equatable, Sendable {
         if let old = hotkeys.removeValue(forKey: "ring:launcher"), hotkeys["ring:shift"] == nil {
             hotkeys["ring:shift"] = old
         }
-        dragKey = (try? c.decodeIfPresent(ModifierKey.self, forKey: .dragKey)) .flatMap { $0 } ?? .shift
-        expandKey = (try? c.decodeIfPresent(ModifierKey.self, forKey: .expandKey)) .flatMap { $0 } ?? .shift
+        // 항목이 없으면 기본 ⇧, null 이면 사용자가 지운 것
+        dragKey = c.contains(.dragKey) ? (try? c.decode(Hotkey?.self, forKey: .dragKey)) ?? nil : DragKey.shift
+        expandKey = c.contains(.expandKey) ? (try? c.decode(Hotkey?.self, forKey: .expandKey)) ?? nil : DragKey.shift
         accepts = try c.decodeIfPresent([String: [String]].self, forKey: .accepts) ?? [:]
         glassTint = min(1, max(0, try c.decodeIfPresent(Double.self, forKey: .glassTint) ?? Self.defaultGlassTint))
     }
@@ -254,8 +249,8 @@ public struct Config: Codable, Equatable, Sendable {
         try c.encode(hotkeys, forKey: .hotkeys)
         if !accepts.isEmpty { try c.encode(accepts, forKey: .accepts) }
         if glassTint != Self.defaultGlassTint { try c.encode(glassTint, forKey: .glassTint) }
-        if dragKey != .shift { try c.encode(dragKey, forKey: .dragKey) }
-        if expandKey != .shift { try c.encode(expandKey, forKey: .expandKey) }
+        if dragKey != DragKey.shift { try c.encode(dragKey, forKey: .dragKey) }
+        if expandKey != DragKey.shift { try c.encode(expandKey, forKey: .expandKey) }
     }
 
     /// 이 키 조합을 이미 쓰는 동작 (자기 자신 제외)

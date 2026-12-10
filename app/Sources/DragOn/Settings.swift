@@ -35,12 +35,26 @@ final class SettingsModel: ObservableObject {
 
     /// 단축키 대상 이름 (크게 보여줄 때 위에 적음)
     func actionTitle(_ action: String) -> String {
+        if action == Self.dragOpen { return "끌면서 메뉴 열기" }
+        if action == Self.dragExpand { return "세부 동작 펼치기" }
         return action.hasPrefix("ring:") ? "원형 메뉴 열기" : (ext(action)?.manifest.name ?? action)
     }
 
     private var monitor: Any?
 
     /// 단축키 입력 받기 시작. 글자 키 조합, 수정키 두 개 함께 눌렀다 떼기, 수정키 하나 빠르게 두 번 누르기
+    /// 파일을 끄는 도중에 누르는 키 (단축키 목록에 함께 보이지만 config.dragKey / expandKey 에 저장)
+    static let dragOpen = "drag:open", dragExpand = "drag:expand"
+
+    /// 동작에 정해진 키
+    func key(for action: String) -> Hotkey? {
+        switch action {
+        case Self.dragOpen: return config.dragKey
+        case Self.dragExpand: return config.expandKey
+        default: return config.hotkeys[action]
+        }
+    }
+
     func startRecording(_ action: String) {
         stopRecording()
         recording = action
@@ -48,6 +62,7 @@ final class SettingsModel: ObservableObject {
         justSet = nil
         onRecording?(true)
         status = ""
+        if action.hasPrefix("drag:") { recordDragKey(action); return }
         var held: NSEvent.ModifierFlags = []
         var typed = false
         var lastSingle: (flags: NSEvent.ModifierFlags, at: Date)?
@@ -85,6 +100,24 @@ final class SettingsModel: ObservableObject {
                 return nil
             }
             self.finishRecording(action, key)
+            return nil
+        }
+    }
+
+    /// 끌 때 쓰는 키: 수정키 하나 또는 아무 키 하나 (Esc 는 취소)
+    private func recordDragKey(_ action: String) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+            guard let self else { return e }
+            let code = DragKey.normalize(UInt32(e.keyCode))
+            if e.type == .flagsChanged {
+                // 수정키를 누른 순간 (뗄 때도 이 이벤트가 오므로 눌린 상태인지 본다)
+                if let name = DragKey.modifiers[code], let f = DragKey.flag(code), e.modifierFlags.contains(f) {
+                    self.finishRecording(action, Hotkey(keyCode: code, modifiers: 0, label: name))
+                }
+                return e
+            }
+            if e.keyCode == 53 { self.stopRecording(); return nil }  // Esc
+            self.finishRecording(action, Hotkey(keyCode: code, modifiers: 0, label: HotkeyCenter.keyName(e)))
             return nil
         }
     }
@@ -141,6 +174,12 @@ final class SettingsModel: ObservableObject {
     }
 
     func setHotkey(_ action: String, _ key: Hotkey?) {
+        if action == Self.dragOpen || action == Self.dragExpand {
+            if action == Self.dragOpen { config.dragKey = key } else { config.expandKey = key }
+            save()
+            if key == nil { flash("\(actionTitle(action)) 키를 지웠습니다") }
+            return
+        }
         if let key, let owner = config.hotkeyOwner(of: key, except: action) {
             config.hotkeys[owner] = nil  // 같은 키를 쓰던 다른 동작에서 뺀다
         }
@@ -1055,13 +1094,14 @@ struct HotkeyEditor: View {
     @ObservedObject var model: SettingsModel
 
     private var rows: [(action: String, title: String, icon: String)] {
-        [("ring:shift", "메뉴 열기 (파일을 골랐으면 원형 메뉴, 아니면 실행 메뉴)", "circle.circle")]
+        [(SettingsModel.dragOpen, "파일을 끌면서 누르면 원형 메뉴 열기", "hand.draw"),
+         (SettingsModel.dragExpand, "원형 메뉴에서 누르면 세부 동작 펼치기", "rectangle.expand.vertical"),
+         ("ring:shift", "메뉴 열기 (파일이 없으면 실행 메뉴)", "circle.circle")]
             + model.installed.map { ($0.id, $0.manifest.name, $0.manifest.icon) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            dragKeys
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(rows, id: \.action) { row in rowView(row.action, row.title, row.icon) }
@@ -1078,41 +1118,8 @@ struct HotkeyEditor: View {
         .task { await model.store.loadOnce() }
     }
 
-    /// 파일을 끄는 도중에 누르는 수정키: 원형 메뉴 열기 / 세부 동작 펼치기
-    private var dragKeys: some View {
-        VStack(spacing: 6) {
-            modifierRow("파일을 끌면서 누르면 원형 메뉴 열기", "hand.draw", \.dragKey)
-            modifierRow("원형 메뉴에서 누르면 세부 동작 펼치기", "rectangle.expand.vertical", \.expandKey)
-            if model.config.dragKey == .command || model.config.dragKey == .option {
-                Text("⌘·⌥ 는 Finder 에서 끌 때 이동·복사 전환에도 쓰여서, 메뉴가 열리기 전 놓으면 Finder 동작이 바뀔 수 있어요")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-            }
-        }
-        .padding(6)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func modifierRow(_ title: String, _ icon: String, _ path: WritableKeyPath<Config, ModifierKey>) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 15)).frame(width: 24)
-            Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-            Spacer(minLength: 8)
-            Picker("", selection: Binding(get: { model.config[keyPath: path] },
-                                          set: { model.config[keyPath: path] = $0; model.save() })) {
-                ForEach(ModifierKey.allCases, id: \.self) { k in Text(k.symbol).tag(k) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 128)
-            .padding(.trailing, 32)  // 아래 단축키 칩(지우기 버튼 자리 포함)과 오른쪽 끝을 맞춘다
-        }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
-    }
-
     private func rowView(_ action: String, _ title: String, _ icon: String) -> some View {
-        let key = model.config.hotkeys[action]
+        let key = model.key(for: action)
         let recording = model.recording == action
         return HStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 15)).frame(width: 24)

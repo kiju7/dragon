@@ -194,16 +194,19 @@ final class ExtraFilesTests: XCTestCase {
     func testDragKeysAndLauncherHotkeyMerge() throws {
         let old = #"{"hotkeys":{"ring:launcher":{"keyCode":49,"modifiers":2048,"label":"⌥Space"}}}"#
         let c = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
-        XCTAssertEqual(c.dragKey, .shift)
-        XCTAssertEqual(c.expandKey, .shift)
+        XCTAssertEqual(c.dragKey, DragKey.shift)
+        XCTAssertEqual(c.expandKey, DragKey.shift)
         XCTAssertNil(c.hotkeys["ring:launcher"])
         XCTAssertEqual(c.hotkeys["ring:shift"]?.label, "⌥Space")
 
         var d = Config()
-        d.dragKey = .control
-        d.expandKey = .option
+        d.dragKey = Hotkey(keyCode: 49, modifiers: 0, label: "Space")
+        d.expandKey = nil
         let back = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(d))
-        XCTAssertEqual(back.dragKey, .control)
-        XCTAssertEqual(back.expandKey, .option)
+        XCTAssertEqual(back.dragKey?.keyCode, 49)
+        XCTAssertNil(back.expandKey)  // 지운 키는 기본값(⇧)으로 돌아오지 않음
+        XCTAssertEqual(DragKey.normalize(60), 56)  // 오른쪽 ⇧ = 왼쪽 ⇧
+        XCTAssertTrue(DragKey.isModifier(61))
+        XCTAssertFalse(DragKey.isModifier(49))
     }
 }

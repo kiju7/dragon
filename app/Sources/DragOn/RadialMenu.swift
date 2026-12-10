@@ -148,9 +148,9 @@ final class RadialView: NSView {
     /// 클릭 모드에서 실행할 파일
     var files: [URL] = []
     var clickMode = false
-    /// 메뉴를 여는 드래그 키 기호, 세부 동작을 펼치는 키 (설정의 단축키 탭에서 바꿈)
-    var dragSymbol = "⇧"
-    var expandKey: ModifierKey = .shift
+    /// 메뉴를 여는 드래그 키, 세부 동작을 펼치는 키 (설정의 단축키 탭에서 바꿈)
+    var dragKey: Hotkey? = DragKey.shift
+    var expandKey: Hotkey? = DragKey.shift
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -304,12 +304,12 @@ final class RadialView: NSView {
         ctx.strokePath()
 
         let text: String
-        let k = dragSymbol
+        let k = dragKey?.shortLabel ?? ""
         // 끌면서 연 메뉴이고 펼치기 키가 연 키와 같으면 "한 번 더", 아니면 그 키를 "누르기"
-        let ek = expandKey.symbol + (!clickMode && expandKey.symbol == dragSymbol ? " 한 번 더" : " 누르기")
+        let ek = (expandKey?.shortLabel ?? "") + (!clickMode && expandKey?.keyCode == dragKey?.keyCode ? " 한 번 더" : " 누르기")
         if let h = hovered, slots.indices.contains(h), !slots[h].isEmpty {
             if !slots[h].enabled { text = files.isEmpty ? "파일이\n필요해요" : "이 파일은\n못 받아요" }
-            else if slots[h].hasActions { text = "\(slots[h].name)\n\(ek): 펼치기" }
+            else if slots[h].hasActions, expandKey != nil { text = "\(slots[h].name)\n\(ek): 펼치기" }
             else { text = "\(slots[h].name)\n\(clickMode ? "눌러서" : "놓으면") 실행" }
         } else if let e = expanded {
             text = "\(e.manifest.name)\n\(ek): 돌아가기"
@@ -368,12 +368,20 @@ final class RadialView: NSView {
         let f = event.modifierFlags.intersection([.shift, .command, .control, .option])
         let pressed = f.subtracting(lastFlags)
         lastFlags = f
-        if clickMode, key != .launcher, pressed.contains(expandKey.flag) { toggleExpand() }
+        if clickMode, key != .launcher, let k = expandKey, let flag = DragKey.flag(k.keyCode), pressed.contains(flag) {
+            toggleExpand()
+        }
         super.flagsChanged(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onCancel?(); return }  // Esc
+        // 펼치기 키가 일반 키(Space 등)일 때
+        if clickMode, key != .launcher, let k = expandKey, !DragKey.isModifier(k.keyCode),
+           UInt32(event.keyCode) == k.keyCode, !event.isARepeat {
+            toggleExpand()
+            return
+        }
         // 1~8 숫자키로 칸 고르기
         if clickMode, let c = event.charactersIgnoringModifiers, let n = Int(c), (1...slots.count).contains(n),
            slots[n - 1].enabled {
@@ -419,13 +427,16 @@ extension NSImage {
     }
 }
 
-extension ModifierKey {
-    var flag: NSEvent.ModifierFlags {
-        switch self {
-        case .shift: return .shift
-        case .command: return .command
-        case .control: return .control
-        case .option: return .option
+extension DragKey {
+    /// 수정키 keyCode → 수정키 상태 값 (일반 키면 nil)
+    static func flag(_ keyCode: UInt32) -> NSEvent.ModifierFlags? {
+        switch normalize(keyCode) {
+        case 56: return .shift
+        case 59: return .control
+        case 58: return .option
+        case 55: return .command
+        case 63: return .function
+        default: return nil
         }
     }
 }

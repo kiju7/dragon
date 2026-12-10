@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.radial.onCancel = { [weak self] in self?.panel.hide() }
         hotkeys.onFire = { [weak self] action in self?.hotkeyPressed(action) }
         applyHotkeys()
-        watcher.onModifier = { [weak self] pressed, files in self?.dragModifier(pressed, files) }
+        watcher.onKey = { [weak self] key, files in self?.dragKeyPressed(key, files) }
         watcher.onDragEnd = { [weak self] in
             // 드롭 처리(performDragOperation)가 끝날 시간을 조금 준다
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.panel.hide() }
@@ -142,17 +142,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 파일을 끄는 도중 수정키를 눌렀을 때: 메뉴가 떠 있으면 펼치기 키로 세부 동작 펼치기/돌아가기,
     /// 아니면 드래그 키로 원형 메뉴 열기 (두 키가 같으면 처음엔 열고, 한 번 더 누르면 펼친다)
-    private func dragModifier(_ pressed: NSEvent.ModifierFlags, _ files: [URL]) {
+    private func dragKeyPressed(_ key: UInt32, _ files: [URL]) {
         let ringOpen = panel.isVisible && panel.alphaValue > 0.5 && !panel.radial.clickMode
         if ringOpen {
-            if pressed.contains(config.expandKey.flag) { panel.radial.toggleExpand() }
-        } else if pressed.contains(config.dragKey.flag) {
+            if key == config.expandKey?.keyCode { panel.radial.toggleExpand() }
+        } else if key == config.dragKey?.keyCode {
             openRing(.shift, files)
         }
     }
 
     private func openRing(_ key: RingKey, _ files: [URL], clickMode: Bool = false) {
-        panel.radial.dragSymbol = config.dragKey.symbol
+        panel.radial.dragKey = config.dragKey
         panel.radial.expandKey = config.expandKey
         let slots = slots(for: key, files: files)
         guard slots.contains(where: { !$0.isEmpty }) else {
@@ -221,6 +221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 설정의 단축키를 등록한다. 설치되지 않은 확장의 단축키는 건너뛴다
     private func applyHotkeys() {
+        // 파일을 끄는 도중에 지켜볼 키 (끌 때 키, 펼치기 키)
+        watcher.keys = Set([config.dragKey, config.expandKey].compactMap { $0.map { DragKey.normalize($0.keyCode) } })
         let installed = Set(Library.installed().map(\.id))
         let active = config.hotkeys.filter { action, _ in
             if case .run(let id) = HotkeyAction(action) { return installed.contains(id) }

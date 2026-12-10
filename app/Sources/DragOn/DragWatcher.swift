@@ -7,9 +7,11 @@ import DragOnCore
 /// 마우스 버튼·수정키 상태와 드래그 전용 클립보드를 1/30초마다 확인한다.
 /// 확인은 마우스 버튼을 누르고 있는 동안만 돈다 (누르는 순간은 권한 없이 받을 수 있는 마우스 알림으로 안다).
 final class DragWatcher {
-    /// 파일을 끄는 도중에 수정키를 새로 눌렀을 때 (눌린 키, 끌고 있는 파일들).
+    /// 파일을 끄는 도중에 지켜볼 키들 (Hotkey.keyCode). 수정키든 일반 키든 된다
+    var keys: Set<UInt32> = [56]
+    /// 지켜보는 키를 새로 눌렀을 때 (눌린 키, 끌고 있는 파일들).
     /// 원형 메뉴를 열지, 펼칠지는 받는 쪽(AppDelegate)이 설정을 보고 정한다
-    var onModifier: ((NSEvent.ModifierFlags, [URL]) -> Void)?
+    var onKey: ((UInt32, [URL]) -> Void)?
     /// 마우스를 놓아 드래그가 끝났을 때
     var onDragEnd: (() -> Void)?
 
@@ -18,7 +20,7 @@ final class DragWatcher {
     private var mouseDown = false
     private var startChangeCount = 0
     private var files: [URL] = []
-    private var lastFlags: NSEvent.ModifierFlags = []
+    private var lastDown: Set<UInt32> = []
 
     func start() {
         // 다른 앱에서 누를 때는 전역 알림, 우리 창(결과 창 등)에서 누를 때는 앱 안 알림
@@ -48,7 +50,7 @@ final class DragWatcher {
     private func tick() {
         let pb = NSPasteboard(name: .drag)
         let down = NSEvent.pressedMouseButtons & 1 != 0
-        let flags = NSEvent.modifierFlags.intersection([.shift, .command, .control, .option])
+        let held = heldKeys()
 
         // 짧은 클릭이라 첫 확인 때 이미 뗐다면 그냥 멈춤
         if !down && !mouseDown { stopPolling(); return }
@@ -57,7 +59,7 @@ final class DragWatcher {
             mouseDown = true
             startChangeCount = pb.changeCount
             files = []
-            lastFlags = flags
+            lastDown = held
             return
         }
         if !down && mouseDown {
@@ -76,9 +78,18 @@ final class DragWatcher {
             files = urls
         }
 
-        let pressed = flags.subtracting(lastFlags)
-        lastFlags = flags
-        guard !files.isEmpty, !pressed.isEmpty else { return }
-        onModifier?(pressed, files)
+        let pressed = held.subtracting(lastDown)
+        lastDown = held
+        guard !files.isEmpty else { return }
+        for k in pressed { onKey?(k, files) }
+    }
+
+    /// 지켜보는 키 중 지금 눌려 있는 것. 수정키는 수정키 상태로, 일반 키는 키보드 상태로 본다 (둘 다 권한 필요 없음)
+    private func heldKeys() -> Set<UInt32> {
+        let flags = NSEvent.modifierFlags
+        return keys.filter { k in
+            if let f = DragKey.flag(k) { return flags.contains(f) }
+            return CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(k))
+        }
     }
 }

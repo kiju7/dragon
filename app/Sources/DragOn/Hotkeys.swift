@@ -108,7 +108,7 @@ final class HotkeyCenter {
         49: "Space", 36: "↩", 48: "⇥", 51: "⌫", 53: "⎋", 123: "←", 124: "→", 125: "↓", 126: "↑",
     ]
 
-    private static func keyName(_ e: NSEvent) -> String {
+    static func keyName(_ e: NSEvent) -> String {
         if let n = functionKeys[e.keyCode] ?? namedKeys[e.keyCode] { return n }
         // 한글 입력 상태에서도 영문 글자로 보이도록 키 위치 기준 이름을 쓴다
         if let s = latinName(keyCode: e.keyCode) { return s }
