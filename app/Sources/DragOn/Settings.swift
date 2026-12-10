@@ -35,7 +35,7 @@ final class SettingsModel: ObservableObject {
 
     /// 단축키 대상 이름 (크게 보여줄 때 위에 적음)
     func actionTitle(_ action: String) -> String {
-        if action == Self.dragOpen { return "끌면서 메뉴 열기" }
+        if action == Self.dragOpen { return "세부 동작 실행" }
         return action.hasPrefix("ring:") ? "원형 메뉴 열기" : (ext(action)?.manifest.name ?? action)
     }
 
@@ -1092,7 +1092,7 @@ struct HotkeyEditor: View {
     @ObservedObject var model: SettingsModel
 
     private var rows: [(action: String, title: String, icon: String)] {
-        [(SettingsModel.dragOpen, "끌면서 누르기 (한 번 더 누르면 세부 동작)", "hand.draw"),
+        [(SettingsModel.dragOpen, "세부 동작 실행", "hand.draw"),
          ("ring:shift", "메뉴 열기 (파일이 없으면 실행 메뉴)", "circle.circle")]
             + model.installed.map { ($0.id, $0.manifest.name, $0.manifest.icon) }
     }
