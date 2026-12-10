@@ -192,6 +192,8 @@ public struct Origin: Codable, Sendable, Equatable {
         case official
         /// GitHub 저장소의 Release
         case github
+        /// 다른 사람이 보낸 zip 파일
+        case file
     }
     public static let fileName = ".origin.json"
 

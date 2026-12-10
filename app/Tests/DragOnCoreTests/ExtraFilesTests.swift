@@ -148,4 +148,29 @@ final class ExtraFilesTests: XCTestCase {
         XCTAssertTrue(r.isPrivate)
         XCTAssertEqual(r.stars, 3)
     }
+
+    /// zip 으로 보내고 받기: 목록에 있는 파일만 담기고, 받은 쪽에서 검사 후 설치된다
+    func testExportImportZip() throws {
+        let ext = try Library.install(fromDirectory: try makeExtDir())
+        let zip = dir.appendingPathComponent(Library.exportName(ext))
+        XCTAssertEqual(zip.lastPathComponent, "xt-0.1.0.zip")
+        try Library.export(ext, to: zip)
+        try Library.uninstall("xt")
+
+        let (src, cleanup) = try Library.unpack(zip)
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let names = try FileManager.default.subpathsOfDirectory(atPath: src.path).sorted()
+        XCTAssertEqual(names, ["bin", "bin/tool", "data.txt", "manifest.json", "run.sh"])
+        let got = try Library.install(fromDirectory: src, origin: Origin(kind: .file))
+        XCTAssertEqual(got.origin?.kind, .file)
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: got.directory.appendingPathComponent("bin/tool").path))
+
+        // 확장이 아닌 zip 은 거부
+        let junk = dir.appendingPathComponent("junk")
+        try FileManager.default.createDirectory(at: junk, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: junk.appendingPathComponent("a.txt"))
+        let junkZip = dir.appendingPathComponent("junk.zip")
+        try Library.ditto(["-c", "-k", "--keepParent", junk.path, junkZip.path])
+        XCTAssertThrowsError(try Library.unpack(junkZip))
+    }
 }

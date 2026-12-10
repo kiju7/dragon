@@ -220,6 +220,23 @@ public enum GitHub {
         throw HostError("코드 입력 시간이 지났습니다. 다시 로그인하세요")
     }
 
+    /// 이 맥의 gh(GitHub 명령줄 도구)에 로그인된 토큰. 기기 로그인용 Client ID 가 없을 때 대신 쓴다 (사용자 동의 후)
+    public static func ghToken() -> String? {
+        let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+        guard let gh = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: gh)
+        p.arguments = ["auth", "token", "--hostname", "github.com"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return nil }
+        p.waitUntilExit()
+        let t = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.terminationStatus == 0 && !t.isEmpty ? t : nil
+    }
+
     /// 토큰 주인의 GitHub 아이디
     public static func login(token: String) async throws -> String {
         struct User: Decodable { var login: String }

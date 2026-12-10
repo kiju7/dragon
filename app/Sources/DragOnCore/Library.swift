@@ -37,7 +37,7 @@ public enum Library {
 
     /// 확장 폴더(manifest.json + extension.wasm 또는 스크립트 + files)를 검사 후 설치한다.
     @discardableResult
-    public static func install(fromDirectory src: URL) throws -> InstalledExtension {
+    public static func install(fromDirectory src: URL, origin: Origin? = nil) throws -> InstalledExtension {
         let ext = try InstalledExtension.load(from: src)
         let payload = try Data(contentsOf: ext.payloadURL)
         var problems = Runner.check(ext.manifest, payload: payload)
@@ -45,7 +45,72 @@ public enum Library {
         let extras = try readExtras(ext)
         problems = check(extras: extras)
         guard problems.isEmpty else { throw HostError(problems.joined(separator: "\n")) }
-        return try place(manifest: ext.manifest, payload: payload, extras: extras)
+        return try place(manifest: ext.manifest, payload: payload, extras: extras, origin: origin)
+    }
+
+    // MARK: zip 으로 주고받기
+
+    /// 보낼 zip 파일 이름 (예: jdoc-parse-0.4.0.zip)
+    public static func exportName(_ ext: InstalledExtension) -> String {
+        "\(ext.id)-\(ext.manifest.version).zip"
+    }
+
+    /// 설치된 확장을 zip 하나로 묶는다. 안에는 <id>/ 폴더에 manifest.json, 실행 파일, files 만 넣는다
+    public static func export(_ ext: InstalledExtension, to zip: URL) throws {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("dragon-export-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: work) }
+        let dir = work.appendingPathComponent(ext.id, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let payload = try Data(contentsOf: ext.payloadURL)
+        try Data(contentsOf: ext.directory.appendingPathComponent("manifest.json"))
+            .write(to: dir.appendingPathComponent("manifest.json"))
+        try payload.write(to: dir.appendingPathComponent(ext.manifest.payloadName))
+        for x in try readExtras(ext) {
+            let dst = dir.appendingPathComponent(x.path)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try x.data.write(to: dst)
+            try fm.setAttributes([.posixPermissions: x.executable ? 0o755 : 0o644], ofItemAtPath: dst.path)
+        }
+        try? fm.removeItem(at: zip)
+        try ditto(["-c", "-k", "--keepParent", dir.path, zip.path])
+    }
+
+    /// 받은 zip 을 임시 폴더에 풀고 확장 폴더(manifest.json 이 있는 곳)를 돌려준다. 다 쓰면 cleanup 을 지운다.
+    /// 설치는 하지 않는다: 부르는 쪽이 manifest 를 보여주고 동의를 받은 뒤 install(fromDirectory:) 로 설치
+    public static func unpack(_ zip: URL) throws -> (directory: URL, cleanup: URL) {
+        let fm = FileManager.default
+        let size = (try? fm.attributesOfItem(atPath: zip.path)[.size] as? Int) ?? 0
+        guard size <= Manifest.maxExtraBytes + 16 * 1024 * 1024 else { throw HostError("파일이 너무 큽니다") }
+        let work = fm.temporaryDirectory.appendingPathComponent("dragon-import-\(UUID().uuidString)")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        do {
+            try ditto(["-x", "-k", zip.path, work.path])
+            // 맨 위 또는 한 단계 아래 폴더에서 manifest.json 을 찾는다 (__MACOSX 같은 숨김 폴더는 무시)
+            if fm.fileExists(atPath: work.appendingPathComponent("manifest.json").path) { return (work, work) }
+            let dirs = try fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)
+                .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != "__MACOSX" }
+                .filter { fm.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) }
+            guard dirs.count == 1 else { throw HostError("DragOn 확장 파일이 아닙니다 (manifest.json 이 없음)") }
+            return (dirs[0], work)
+        } catch {
+            try? fm.removeItem(at: work)
+            throw error
+        }
+    }
+
+    static func ditto(_ args: [String]) throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        p.arguments = args
+        let err = Pipe()
+        p.standardError = err
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            throw HostError("압축 처리 실패: \(msg.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
     }
 
     /// manifest 의 files 를 확장 폴더에서 읽는다. 일반 파일만 (링크로 폴더 밖을 가리키는 것은 거부)
