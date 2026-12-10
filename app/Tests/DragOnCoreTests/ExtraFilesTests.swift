@@ -190,21 +190,21 @@ final class ExtraFilesTests: XCTestCase {
         }
     }
 
-    /// 끌 때 키 저장, 예전 "실행 메뉴 열기" 단축키는 "원형 메뉴 열기"로 옮겨짐
+    /// 드래그 키·펼치기 키 저장, 예전 "실행 메뉴 열기" 단축키는 "원형 메뉴 열기"로 옮겨짐
     func testDragKeysAndLauncherHotkeyMerge() throws {
         let old = #"{"hotkeys":{"ring:launcher":{"keyCode":49,"modifiers":2048,"label":"⌥Space"}}}"#
         let c = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
         XCTAssertEqual(c.dragKey, DragKey.shift)
+        XCTAssertEqual(c.expandKey, DragKey.shift)
         XCTAssertNil(c.hotkeys["ring:launcher"])
         XCTAssertEqual(c.hotkeys["ring:shift"]?.label, "⌥Space")
 
         var d = Config()
         d.dragKey = Hotkey(keyCode: 49, modifiers: 0, label: "Space")
+        d.expandKey = nil
         let back = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(d))
         XCTAssertEqual(back.dragKey?.keyCode, 49)
-        var cleared = Config()
-        cleared.dragKey = nil
-        XCTAssertNil(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(cleared)).dragKey)  // 지운 키는 기본값(⇧)으로 돌아오지 않음
+        XCTAssertNil(back.expandKey)  // 지운 키는 기본값(⇧)으로 돌아오지 않음
         XCTAssertEqual(DragKey.normalize(60), 56)  // 오른쪽 ⇧ = 왼쪽 ⇧
         XCTAssertTrue(DragKey.isModifier(61))
         XCTAssertFalse(DragKey.isModifier(49))

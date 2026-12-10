@@ -35,20 +35,22 @@ final class SettingsModel: ObservableObject {
 
     /// 단축키 대상 이름 (크게 보여줄 때 위에 적음)
     func actionTitle(_ action: String) -> String {
-        if action == Self.dragOpen { return "세부 동작 실행" }
+        if action == Self.dragOpen { return "끌면서 메뉴 열기" }
+        if action == Self.dragExpand { return "세부 동작 실행" }
         return action.hasPrefix("ring:") ? "원형 메뉴 열기" : (ext(action)?.manifest.name ?? action)
     }
 
     private var monitor: Any?
 
     /// 단축키 입력 받기 시작. 글자 키 조합, 수정키 두 개 함께 눌렀다 떼기, 수정키 하나 빠르게 두 번 누르기
-    /// 파일을 끄는 도중에 누르는 키 (단축키 목록에 함께 보이지만 config.dragKey 에 저장)
-    static let dragOpen = "drag:open"
+    /// 파일을 끄는 도중에 누르는 키 (단축키 목록에 함께 보이지만 config.dragKey / expandKey 에 저장)
+    static let dragOpen = "drag:open", dragExpand = "drag:expand"
 
     /// 동작에 정해진 키
     func key(for action: String) -> Hotkey? {
         switch action {
         case Self.dragOpen: return config.dragKey
+        case Self.dragExpand: return config.expandKey
         default: return config.hotkeys[action]
         }
     }
@@ -172,8 +174,8 @@ final class SettingsModel: ObservableObject {
     }
 
     func setHotkey(_ action: String, _ key: Hotkey?) {
-        if action == Self.dragOpen {
-            config.dragKey = key
+        if action == Self.dragOpen || action == Self.dragExpand {
+            if action == Self.dragOpen { config.dragKey = key } else { config.expandKey = key }
             save()
             if key == nil { flash("\(actionTitle(action)) 키를 지웠습니다") }
             return
@@ -1092,7 +1094,8 @@ struct HotkeyEditor: View {
     @ObservedObject var model: SettingsModel
 
     private var rows: [(action: String, title: String, icon: String)] {
-        [(SettingsModel.dragOpen, "세부 동작 실행", "hand.draw"),
+        [(SettingsModel.dragOpen, "파일을 끌면서 누르면 원형 메뉴 열기", "hand.draw"),
+         (SettingsModel.dragExpand, "세부 동작 실행", "rectangle.expand.vertical"),
          ("ring:shift", "메뉴 열기 (파일이 없으면 실행 메뉴)", "circle.circle")]
             + model.installed.map { ($0.id, $0.manifest.name, $0.manifest.icon) }
     }

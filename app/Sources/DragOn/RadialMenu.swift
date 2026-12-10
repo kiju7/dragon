@@ -148,8 +148,9 @@ final class RadialView: NSView {
     /// 클릭 모드에서 실행할 파일
     var files: [URL] = []
     var clickMode = false
-    /// 끌면서 메뉴를 여는 키. 메뉴에서 한 번 더 누르면 세부 동작을 펼친다 (설정의 단축키 탭에서 바꿈)
+    /// 메뉴를 여는 드래그 키, 세부 동작을 펼치는 키 (설정의 단축키 탭에서 바꿈)
     var dragKey: Hotkey? = DragKey.shift
+    var expandKey: Hotkey? = DragKey.shift
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -304,11 +305,11 @@ final class RadialView: NSView {
 
         let text: String
         let k = dragKey?.shortLabel ?? ""
-        // 끌면서 연 메뉴면 "한 번 더", 단축키로 연 메뉴면 "누르기"
-        let ek = k + (clickMode ? " 누르기" : " 한 번 더")
+        // 끌면서 연 메뉴이고 펼치기 키가 연 키와 같으면 "한 번 더", 아니면 그 키를 "누르기"
+        let ek = (expandKey?.shortLabel ?? "") + (!clickMode && expandKey?.keyCode == dragKey?.keyCode ? " 한 번 더" : " 누르기")
         if let h = hovered, slots.indices.contains(h), !slots[h].isEmpty {
             if !slots[h].enabled { text = files.isEmpty ? "파일이\n필요해요" : "이 파일은\n못 받아요" }
-            else if slots[h].hasActions, dragKey != nil { text = "\(slots[h].name)\n\(ek): 펼치기" }
+            else if slots[h].hasActions, expandKey != nil { text = "\(slots[h].name)\n\(ek): 펼치기" }
             else { text = "\(slots[h].name)\n\(clickMode ? "눌러서" : "놓으면") 실행" }
         } else if let e = expanded {
             text = "\(e.manifest.name)\n\(ek): 돌아가기"
@@ -361,13 +362,13 @@ final class RadialView: NSView {
         }
     }
 
-    /// 클릭 모드: 끌 때 키(기본 ⇧)를 누르면 펼치기/돌아가기
+    /// 클릭 모드: 펼치기 키(기본 ⇧)를 누르면 펼치기/돌아가기
     private var lastFlags: NSEvent.ModifierFlags = []
     override func flagsChanged(with event: NSEvent) {
         let f = event.modifierFlags.intersection([.shift, .command, .control, .option])
         let pressed = f.subtracting(lastFlags)
         lastFlags = f
-        if clickMode, key != .launcher, let k = dragKey, let flag = DragKey.flag(k.keyCode), pressed.contains(flag) {
+        if clickMode, key != .launcher, let k = expandKey, let flag = DragKey.flag(k.keyCode), pressed.contains(flag) {
             toggleExpand()
         }
         super.flagsChanged(with: event)
@@ -375,8 +376,8 @@ final class RadialView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onCancel?(); return }  // Esc
-        // 끌 때 키가 일반 키(Space 등)일 때
-        if clickMode, key != .launcher, let k = dragKey, !DragKey.isModifier(k.keyCode),
+        // 펼치기 키가 일반 키(Space 등)일 때
+        if clickMode, key != .launcher, let k = expandKey, !DragKey.isModifier(k.keyCode),
            UInt32(event.keyCode) == k.keyCode, !event.isARepeat {
             toggleExpand()
             return
