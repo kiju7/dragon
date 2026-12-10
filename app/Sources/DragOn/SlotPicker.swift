@@ -61,12 +61,6 @@ struct SlotPicker: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
-            }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("검색", text: $query).textFieldStyle(.plain)
@@ -106,16 +100,11 @@ struct SlotPicker: View {
             }
         }
         .padding(14)
-        .frame(width: 380, height: 430)
+        .frame(width: 380, height: 400)
         .task(id: current) {
             if current == .app, apps.isEmpty { apps = await InstalledApps.load() }
             if current == .shortcut, model.shortcuts.isEmpty { model.loadShortcuts() }
         }
-    }
-
-    private var title: String {
-        if let slot { return "\(slot + 1)번 칸에 넣기" }
-        return launcher ? "실행 메뉴에 넣기" : "원형 메뉴에 넣기"
     }
 
     private var emptyText: String {

@@ -57,23 +57,16 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    /// 새 버전 내용을 보여주고 동의하면 받아서 바꿔 끼우고 다시 켠다
+    /// 새 버전이 있다고 알리고 동의하면 받아서 바꿔 끼우고 다시 켠다
     func install() {
         guard let rel = available else { return }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "DragOn \(rel.version) 으로 업데이트"
-        let notes = rel.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        alert.informativeText = "지금 버전: \(current)\n\n" + (notes.isEmpty ? "" : String(notes.prefix(800)) + "\n\n")
-            + "받은 뒤 앱이 다시 켜집니다."
+        alert.informativeText = "지금 버전: \(current)\n받은 뒤 앱이 다시 켜집니다."
         alert.addButton(withTitle: "업데이트")
         alert.addButton(withTitle: "나중에")
-        alert.addButton(withTitle: "릴리즈 보기")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: break
-        case .alertThirdButtonReturn: NSWorkspace.shared.open(rel.pageURL); return
-        default: return
-        }
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         phase = .downloading
         Task {
             do {

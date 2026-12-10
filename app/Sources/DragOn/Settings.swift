@@ -35,7 +35,6 @@ final class SettingsModel: ObservableObject {
 
     /// 단축키 대상 이름 (크게 보여줄 때 위에 적음)
     func actionTitle(_ action: String) -> String {
-        if action == "ring:launcher" { return "실행 메뉴 열기" }
         return action.hasPrefix("ring:") ? "원형 메뉴 열기" : (ext(action)?.manifest.name ?? action)
     }
 
@@ -408,7 +407,8 @@ struct RingEditor: View {
     private var slots: [String] { model.config.slots(for: model.key) }
     private var launcher: Bool { model.key == .launcher }
     /// 가운데를 눌러 바꾸는 단축키
-    private var ringAction: String { "ring:\(model.key.rawValue)" }
+    /// 원형 메뉴·실행 메뉴는 단축키 하나를 같이 쓴다 (파일을 골랐으면 원형 메뉴, 아니면 실행 메뉴)
+    private var ringAction: String { "ring:shift" }
 
     var body: some View {
         HStack(alignment: .top, spacing: 22) {
@@ -591,8 +591,7 @@ struct RingEditor: View {
     private var center: some View {
         let recording = model.recording == ringAction
         let hot = drag?.target == .center
-        let own = model.config.hotkeys[ringAction]?.label
-        let shared = model.config.hotkeys["ring:shift"]?.label
+        let shared = model.config.hotkeys[ringAction]?.label
         return VStack(spacing: 3) {
             if hot {
                 Image(systemName: "tray.and.arrow.up").font(.system(size: 16))
@@ -602,8 +601,8 @@ struct RingEditor: View {
                 Text("Esc 취소").font(.system(size: 9)).foregroundStyle(.secondary)
             } else if launcher {
                 Text("실행 메뉴").font(.system(size: 10)).foregroundStyle(.secondary)
-                Text(own ?? shared ?? "단축키 없음").font(.system(size: 12, weight: .semibold))
-                if own == nil, shared != nil {
+                Text(shared ?? "단축키 없음").font(.system(size: 12, weight: .semibold))
+                if shared != nil {
                     Text("파일 안 골랐을 때").font(.system(size: 8.5)).foregroundStyle(.secondary)
                 }
             } else {
@@ -621,8 +620,7 @@ struct RingEditor: View {
             guard !justClosed else { return }
             recording ? model.stopRecording() : model.startRecording(ringAction)
         }
-        .help(launcher ? "실행 메뉴만 여는 단축키 따로 정하기 (없으면 원형 메뉴 단축키를 파일 없이 눌렀을 때 열림)"
-                       : "원형 메뉴를 여는 단축키 바꾸기 (파일을 끌면서 ⇧ 를 눌러도 열림)")
+        .help("메뉴를 여는 단축키 바꾸기 (파일을 골랐으면 원형 메뉴, 아니면 실행 메뉴가 열림)")
         .animation(.easeOut(duration: 0.15), value: hot)
     }
 
@@ -1057,13 +1055,13 @@ struct HotkeyEditor: View {
     @ObservedObject var model: SettingsModel
 
     private var rows: [(action: String, title: String, icon: String)] {
-        [("ring:shift", "원형 메뉴 열기 (파일 안 골랐으면 실행 메뉴)", "circle.circle"),
-         ("ring:launcher", "실행 메뉴 열기", "sparkles")]
+        [("ring:shift", "메뉴 열기 (파일을 골랐으면 원형 메뉴, 아니면 실행 메뉴)", "circle.circle")]
             + model.installed.map { ($0.id, $0.manifest.name, $0.manifest.icon) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            dragKeys
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(rows, id: \.action) { row in rowView(row.action, row.title, row.icon) }
@@ -1078,6 +1076,39 @@ struct HotkeyEditor: View {
         .onDisappear { model.stopRecording() }
         // 설치된 확장의 새 버전을 알아보려고 스토어 목록을 미리 읽는다
         .task { await model.store.loadOnce() }
+    }
+
+    /// 파일을 끄는 도중에 누르는 수정키: 원형 메뉴 열기 / 세부 동작 펼치기
+    private var dragKeys: some View {
+        VStack(spacing: 6) {
+            modifierRow("파일을 끌면서 누르면 원형 메뉴 열기", "hand.draw", \.dragKey)
+            modifierRow("원형 메뉴에서 누르면 세부 동작 펼치기", "rectangle.expand.vertical", \.expandKey)
+            if model.config.dragKey == .command || model.config.dragKey == .option {
+                Text("⌘·⌥ 는 Finder 에서 끌 때 이동·복사 전환에도 쓰여서, 메뉴가 열리기 전 놓으면 Finder 동작이 바뀔 수 있어요")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
+        }
+        .padding(6)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func modifierRow(_ title: String, _ icon: String, _ path: WritableKeyPath<Config, ModifierKey>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 15)).frame(width: 24)
+            Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Picker("", selection: Binding(get: { model.config[keyPath: path] },
+                                          set: { model.config[keyPath: path] = $0; model.save() })) {
+                ForEach(ModifierKey.allCases, id: \.self) { k in Text(k.symbol).tag(k) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 128)
+            .padding(.trailing, 32)  // 아래 단축키 칩(지우기 버튼 자리 포함)과 오른쪽 끝을 맞춘다
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
     }
 
     private func rowView(_ action: String, _ title: String, _ icon: String) -> some View {

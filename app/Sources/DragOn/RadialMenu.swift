@@ -148,6 +148,9 @@ final class RadialView: NSView {
     /// 클릭 모드에서 실행할 파일
     var files: [URL] = []
     var clickMode = false
+    /// 메뉴를 여는 드래그 키 기호, 세부 동작을 펼치는 키 (설정의 단축키 탭에서 바꿈)
+    var dragSymbol = "⇧"
+    var expandKey: ModifierKey = .shift
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -301,13 +304,15 @@ final class RadialView: NSView {
         ctx.strokePath()
 
         let text: String
-        let k = key.label.split(separator: " ").first ?? ""
+        let k = dragSymbol
+        // 끌면서 연 메뉴이고 펼치기 키가 연 키와 같으면 "한 번 더", 아니면 그 키를 "누르기"
+        let ek = expandKey.symbol + (!clickMode && expandKey.symbol == dragSymbol ? " 한 번 더" : " 누르기")
         if let h = hovered, slots.indices.contains(h), !slots[h].isEmpty {
             if !slots[h].enabled { text = files.isEmpty ? "파일이\n필요해요" : "이 파일은\n못 받아요" }
-            else if slots[h].hasActions { text = "\(slots[h].name)\n\(k) 한 번 더: 펼치기" }
+            else if slots[h].hasActions { text = "\(slots[h].name)\n\(ek): 펼치기" }
             else { text = "\(slots[h].name)\n\(clickMode ? "눌러서" : "놓으면") 실행" }
         } else if let e = expanded {
-            text = "\(e.manifest.name)\n\(k) 한 번 더: 돌아가기"
+            text = "\(e.manifest.name)\n\(ek): 돌아가기"
         } else {
             if key == .launcher { text = "실행할 것을\n클릭" }
             else { text = clickMode ? "파일 \(files.count)개\n칸을 클릭" : "\(k)\n여기 놓으면 취소" }
@@ -357,13 +362,13 @@ final class RadialView: NSView {
         }
     }
 
-    /// 클릭 모드: 메뉴를 연 수정키(⇧ 등)를 한 번 더 누르면 펼치기/돌아가기
+    /// 클릭 모드: 펼치기 키(기본 ⇧)를 누르면 펼치기/돌아가기
     private var lastFlags: NSEvent.ModifierFlags = []
     override func flagsChanged(with event: NSEvent) {
         let f = event.modifierFlags.intersection([.shift, .command, .control, .option])
         let pressed = f.subtracting(lastFlags)
         lastFlags = f
-        if clickMode, !key.flag.isEmpty, pressed.contains(key.flag) { toggleExpand() }
+        if clickMode, key != .launcher, pressed.contains(expandKey.flag) { toggleExpand() }
         super.flagsChanged(with: event)
     }
 
@@ -411,6 +416,17 @@ extension NSImage {
         img.unlockFocus()
         img.isTemplate = false
         return img
+    }
+}
+
+extension ModifierKey {
+    var flag: NSEvent.ModifierFlags {
+        switch self {
+        case .shift: return .shift
+        case .command: return .command
+        case .control: return .control
+        case .option: return .option
+        }
     }
 }
 

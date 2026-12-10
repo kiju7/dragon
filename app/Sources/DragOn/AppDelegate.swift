@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.radial.onCancel = { [weak self] in self?.panel.hide() }
         hotkeys.onFire = { [weak self] action in self?.hotkeyPressed(action) }
         applyHotkeys()
-        watcher.onTrigger = { [weak self] key, files in self?.openRing(key, files) }
+        watcher.onModifier = { [weak self] pressed, files in self?.dragModifier(pressed, files) }
         watcher.onDragEnd = { [weak self] in
             // 드롭 처리(performDragOperation)가 끝날 시간을 조금 준다
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.panel.hide() }
@@ -140,12 +140,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Library.find(id).map(config.effective)
     }
 
-    private func openRing(_ key: RingKey, _ files: [URL], clickMode: Bool = false) {
-        // 끌면서 메뉴를 연 수정키를 한 번 더 누르면: 올려 둔 칸의 세부 동작 펼치기 / 돌아가기
-        if !clickMode, panel.isVisible, panel.alphaValue > 0.5, !panel.radial.clickMode, panel.radial.key == key {
-            panel.radial.toggleExpand()
-            return
+    /// 파일을 끄는 도중 수정키를 눌렀을 때: 메뉴가 떠 있으면 펼치기 키로 세부 동작 펼치기/돌아가기,
+    /// 아니면 드래그 키로 원형 메뉴 열기 (두 키가 같으면 처음엔 열고, 한 번 더 누르면 펼친다)
+    private func dragModifier(_ pressed: NSEvent.ModifierFlags, _ files: [URL]) {
+        let ringOpen = panel.isVisible && panel.alphaValue > 0.5 && !panel.radial.clickMode
+        if ringOpen {
+            if pressed.contains(config.expandKey.flag) { panel.radial.toggleExpand() }
+        } else if pressed.contains(config.dragKey.flag) {
+            openRing(.shift, files)
         }
+    }
+
+    private func openRing(_ key: RingKey, _ files: [URL], clickMode: Bool = false) {
+        panel.radial.dragSymbol = config.dragKey.symbol
+        panel.radial.expandKey = config.expandKey
         let slots = slots(for: key, files: files)
         guard slots.contains(where: { !$0.isEmpty }) else {
             toast.show("\(key.label)가 비어 있습니다: 메뉴바 아이콘 → 설정에서 칸을 채워 주세요")

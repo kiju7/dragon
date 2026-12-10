@@ -189,4 +189,21 @@ final class ExtraFilesTests: XCTestCase {
             last = v
         }
     }
+
+    /// 드래그 키·펼치기 키 저장, 예전 "실행 메뉴 열기" 단축키는 "원형 메뉴 열기"로 옮겨짐
+    func testDragKeysAndLauncherHotkeyMerge() throws {
+        let old = #"{"hotkeys":{"ring:launcher":{"keyCode":49,"modifiers":2048,"label":"⌥Space"}}}"#
+        let c = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
+        XCTAssertEqual(c.dragKey, .shift)
+        XCTAssertEqual(c.expandKey, .shift)
+        XCTAssertNil(c.hotkeys["ring:launcher"])
+        XCTAssertEqual(c.hotkeys["ring:shift"]?.label, "⌥Space")
+
+        var d = Config()
+        d.dragKey = .control
+        d.expandKey = .option
+        let back = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(d))
+        XCTAssertEqual(back.dragKey, .control)
+        XCTAssertEqual(back.expandKey, .option)
+    }
 }

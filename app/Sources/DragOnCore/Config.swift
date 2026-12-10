@@ -43,6 +43,28 @@ public struct Hotkey: Codable, Equatable, Sendable {
 ///   고른 파일이 없으면 실행 메뉴를 연다
 /// - "ring:launcher": 실행 메뉴를 바로 연다
 /// - 그 밖의 값: 그 id 의 확장을 고른 파일에 바로 실행
+/// 파일을 끄는 도중에 누르는 수정키 (원형 메뉴 열기 / 세부 동작 펼치기)
+public enum ModifierKey: String, Codable, CaseIterable, Sendable {
+    case shift, control, option, command
+
+    public var symbol: String {
+        switch self {
+        case .shift: return "⇧"
+        case .control: return "⌃"
+        case .option: return "⌥"
+        case .command: return "⌘"
+        }
+    }
+    public var label: String {
+        switch self {
+        case .shift: return "⇧ Shift"
+        case .control: return "⌃ Control"
+        case .option: return "⌥ Option"
+        case .command: return "⌘ Command"
+        }
+    }
+}
+
 public enum HotkeyAction: Equatable, Sendable {
     case ring(RingKey)
     case run(String)
@@ -74,6 +96,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var registryURL: String
     /// 전역 단축키: HotkeyAction.raw → 키. Finder에서 고른 파일(없으면 클립보드)에 적용
     public var hotkeys: [String: Hotkey]
+    /// 파일을 끌면서 누르면 원형 메뉴가 열리는 키
+    public var dragKey: ModifierKey = .shift
+    /// 원형 메뉴가 떠 있을 때 누르면 올려 둔 칸의 세부 동작을 펼치는 키
+    public var expandKey: ModifierKey = .shift
     /// 확장별로 사용자가 바꾼 받는 확장자 (없으면 manifest 의 accepts)
     public var accepts: [String: [String]]
     /// 유리 불투명도: 0 투명(뒤가 잘 비침) ~ 1 불투명에 가깝게. 원형 메뉴·설정·결과 창 유리에 쓴다
@@ -200,7 +226,7 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     // [RingKey: …] 를 JSON 객체로 저장하기 위한 코딩
-    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts, glassTint }
+    enum CodingKeys: String, CodingKey { case rings, options, registryURL, hotkeys, accepts, glassTint, dragKey, expandKey }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -210,6 +236,12 @@ public struct Config: Codable, Equatable, Sendable {
         registryURL = try c.decodeIfPresent(String.self, forKey: .registryURL) ?? Self.defaultRegistry
         // 단축키 항목이 없던 예전 설정 파일은 기본 단축키로 시작
         hotkeys = try c.decodeIfPresent([String: Hotkey].self, forKey: .hotkeys) ?? Self.defaultHotkeys
+        // 예전의 "실행 메뉴 열기" 단축키는 "원형 메뉴 열기" 하나로 합쳤다 (파일을 안 골랐으면 실행 메뉴가 열림)
+        if let old = hotkeys.removeValue(forKey: "ring:launcher"), hotkeys["ring:shift"] == nil {
+            hotkeys["ring:shift"] = old
+        }
+        dragKey = (try? c.decodeIfPresent(ModifierKey.self, forKey: .dragKey)) .flatMap { $0 } ?? .shift
+        expandKey = (try? c.decodeIfPresent(ModifierKey.self, forKey: .expandKey)) .flatMap { $0 } ?? .shift
         accepts = try c.decodeIfPresent([String: [String]].self, forKey: .accepts) ?? [:]
         glassTint = min(1, max(0, try c.decodeIfPresent(Double.self, forKey: .glassTint) ?? Self.defaultGlassTint))
     }
@@ -222,6 +254,8 @@ public struct Config: Codable, Equatable, Sendable {
         try c.encode(hotkeys, forKey: .hotkeys)
         if !accepts.isEmpty { try c.encode(accepts, forKey: .accepts) }
         if glassTint != Self.defaultGlassTint { try c.encode(glassTint, forKey: .glassTint) }
+        if dragKey != .shift { try c.encode(dragKey, forKey: .dragKey) }
+        if expandKey != .shift { try c.encode(expandKey, forKey: .expandKey) }
     }
 
     /// 이 키 조합을 이미 쓰는 동작 (자기 자신 제외)
