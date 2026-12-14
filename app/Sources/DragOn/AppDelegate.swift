@@ -183,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 앱 실행. 파일이 있으면 그 앱으로 연다
+    /// 앱 실행. 파일이 있으면 그 앱으로 연다 (터미널 앱이면 파일이 있는 폴더를 연다)
     private func openApp(_ path: String, _ files: [URL]) {
         let app = URL(fileURLWithPath: path)
         let name = SlotLook.name(.app(path), nil)
@@ -200,7 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if files.isEmpty {
             NSWorkspace.shared.openApplication(at: app, configuration: conf, completionHandler: done)
         } else {
-            NSWorkspace.shared.open(files, withApplicationAt: app, configuration: conf, completionHandler: done)
+            let targets = SlotItem.openTargets(files, bundleID: Bundle(url: app)?.bundleIdentifier)
+            NSWorkspace.shared.open(targets, withApplicationAt: app, configuration: conf, completionHandler: done)
         }
     }
 

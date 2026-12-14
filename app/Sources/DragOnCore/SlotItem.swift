@@ -35,6 +35,25 @@ public enum SlotItem: Equatable, Hashable, Sendable {
         }
     }
 
+    /// 터미널 앱 번들 id. 이 앱들은 파일을 받으면 실행해 버리므로 파일이 있는 폴더를 대신 넘긴다
+    public static let terminalBundleIDs: Set<String> = [
+        "com.apple.Terminal", "com.mitchellh.ghostty", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
+    ]
+
+    /// 앱에 넘길 항목. 터미널이면 파일 대신 그 파일이 있는 폴더 (중복 없이, 순서 유지)
+    public static func openTargets(_ files: [URL], bundleID: String?) -> [URL] {
+        guard let id = bundleID, terminalBundleIDs.contains(id) else { return files }
+        var seen = Set<String>()
+        return files.compactMap { url in
+            var isDir: ObjCBool = false
+            let folder = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+                && url.pathExtension.lowercased() != "app"
+                ? url : url.deletingLastPathComponent()
+            return seen.insert(folder.standardizedFileURL.path).inserted ? folder : nil
+        }
+    }
+
     /// 앱 이름 (경로에서 .app 을 뺀 것)
     public static func appName(_ path: String) -> String {
         URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent

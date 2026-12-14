@@ -53,8 +53,8 @@ struct SlotPicker: View {
     @State private var query = ""
     @State private var apps: [InstalledApps.App] = InstalledApps.cached ?? []
 
-    /// 파일 메뉴: 확장·단축어(파일을 입력으로 받음) / 실행 메뉴: 앱·단축어
-    private var tabs: [Tab] { launcher ? [.app, .shortcut] : [.ext, .shortcut] }
+    /// 파일 메뉴: 확장·앱(그 앱으로 열기)·단축어(파일을 입력으로 받음) / 실행 메뉴: 앱·단축어
+    private var tabs: [Tab] { launcher ? [.app, .shortcut] : [.ext, .app, .shortcut] }
     private var current: Tab { tab ?? tabs[0] }
     private var slots: [String] { model.config.slots(for: model.key) }
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)

@@ -246,7 +246,7 @@ final class SettingsModel: ObservableObject {
     /// 앱 고르기 창을 띄워 칸에 넣는다
     func pickApp(into slot: Int? = nil) {
         let panel = NSOpenPanel()
-        panel.title = "실행 메뉴에 넣을 앱"
+        panel.title = key == .launcher ? "실행 메뉴에 넣을 앱" : "파일을 열 앱"
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.applicationBundle]
         panel.allowsMultipleSelection = slot == nil
@@ -514,9 +514,8 @@ struct RingEditor: View {
         .popover(item: cardBinding, attachmentAnchor: .point(cardAnchor), arrowEdge: .trailing) { c in
             SlotCard(model: model, slot: c.slot, launcher: launcher) { cardBinding.wrappedValue = nil }
         }
-        // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다 (실행 메뉴만)
+        // Finder에서 앱(.app)을 칸에 끌어다 놓으면 그 칸에 넣는다
         .onDrop(of: [.fileURL], isTargeted: nil) { providers, location in
-            guard launcher else { return false }
             let c = CGPoint(x: Self.side / 2, y: Self.side / 2)
             guard let i = RingGeometry.index(at: location, center: c, inner: Self.inner, outer: Self.outer, count: slots.count),
                   let p = providers.first else { return false }
