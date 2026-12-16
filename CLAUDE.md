@@ -23,4 +23,4 @@
 - Keka 는 자체 앱 격리라 sandbox-exec 안에서 `Keka --cli` 를 못 씀(종료 133, open 경유 시 인자 버려짐) → `open -a Keka 파일` 로 넘김
 - 스크립트와 함께 설치할 파일은 manifest `files` 에 적은 것만 설치됨. 실행 파일은 저장소에 안 올리고(`extensions/*/bin/` 무시) 확장 폴더의 `prepare.sh` 로 빌드 (jdoc-parse: jdoc 정적·universal 빌드)
 - `make-app.sh` 는 키체인의 Apple Development/Developer ID 인증서로 서명 (임시 서명이면 빌드마다 macOS가 폴더 접근·자동화 허용을 잊음). `SIGN_ID` 로 바꿀 수 있음
-- 원형 메뉴 칸 값은 `SlotItem` 문자열: 확장 id / `app:<경로>` / `shortcut:<이름>`. 실행 메뉴는 `RingKey.launcher`
+- 원형 메뉴 칸 값은 `SlotItem` 문자열: 확장 id / `app:<경로>` / `shortcut:<이름>` / `share:airdrop|picker`(파일 메뉴 전용). 실행 메뉴는 `RingKey.launcher`

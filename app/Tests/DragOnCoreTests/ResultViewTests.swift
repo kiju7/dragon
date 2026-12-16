@@ -146,6 +146,11 @@ final class ResultViewTests: XCTestCase {
             XCTAssertEqual(SlotItem(raw).raw, raw)
         }
         XCTAssertEqual(SlotItem("shortcut:회의록: 정리"), .shortcut("회의록: 정리"))
+        XCTAssertEqual(SlotItem("share:airdrop"), .share("airdrop"))
+        XCTAssertEqual(SlotItem.share("picker").raw, "share:picker")
+        XCTAssertFalse(SlotItem.share("airdrop").runsWithoutFiles)
+        XCTAssertEqual(SlotItem.shareName("airdrop"), "AirDrop")
+        XCTAssertNil(SlotItem.shareName("nope"))
         XCTAssertEqual(SlotItem.appName("/Applications/Safari.app"), "Safari")
         var c = Config()
         XCTAssertFalse(c.hasLauncher)

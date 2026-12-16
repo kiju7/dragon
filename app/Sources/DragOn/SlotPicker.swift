@@ -38,13 +38,14 @@ struct SlotPicker: View {
     let close: () -> Void
 
     enum Tab: String, CaseIterable, Identifiable {
-        case ext = "확장", app = "앱", shortcut = "단축어"
+        case ext = "확장", app = "앱", shortcut = "단축어", share = "공유"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .ext: return "puzzlepiece.extension"
             case .app: return "app.badge"
             case .shortcut: return "square.2.layers.3d"
+            case .share: return "square.and.arrow.up"
             }
         }
     }
@@ -53,8 +54,8 @@ struct SlotPicker: View {
     @State private var query = ""
     @State private var apps: [InstalledApps.App] = InstalledApps.cached ?? []
 
-    /// 파일 메뉴: 확장·앱(그 앱으로 열기)·단축어(파일을 입력으로 받음) / 실행 메뉴: 앱·단축어
-    private var tabs: [Tab] { launcher ? [.app, .shortcut] : [.ext, .app, .shortcut] }
+    /// 파일 메뉴: 확장·앱(그 앱으로 열기)·단축어(파일을 입력으로 받음)·공유(AirDrop 등) / 실행 메뉴: 앱·단축어
+    private var tabs: [Tab] { launcher ? [.app, .shortcut] : [.ext, .app, .shortcut, .share] }
     private var current: Tab { tab ?? tabs[0] }
     private var slots: [String] { model.config.slots(for: model.key) }
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
@@ -113,6 +114,7 @@ struct SlotPicker: View {
         case .ext: return "설치된 확장이 없습니다. 확장 둘러보기에서 설치하세요"
         case .app: return "앱 목록을 읽는 중…"
         case .shortcut: return "단축어 앱에서 만든 단축어가 여기 보여요"
+        case .share: return ""
         }
     }
 
@@ -156,6 +158,12 @@ struct SlotPicker: View {
             return model.shortcuts.filter(ok).map {
                 let item = SlotItem.shortcut($0)
                 return .init(item: item, name: $0, symbol: "square.2.layers.3d.fill", image: nil,
+                             inRing: slots.contains(item.raw))
+            }
+        case .share:
+            return SlotItem.shareTargets.filter { ok($0.name) }.map {
+                let item = SlotItem.share($0.id)
+                return .init(item: item, name: $0.name, symbol: SlotLook.symbol(item, nil), image: nil,
                              inRing: slots.contains(item.raw))
             }
         }
@@ -274,6 +282,7 @@ struct SlotActions: View {
         case .ext: return ext.map { "확장 · \($0.manifest.kind.label)" } ?? "설치되지 않은 확장"
         case .app: return "앱"
         case .shortcut: return "단축어"
+        case .share: return "공유"
         case .empty: return ""
         }
     }

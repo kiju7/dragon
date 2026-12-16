@@ -105,6 +105,7 @@ final class RadialView: NSView {
             switch item {
             case .empty: return Slot(enabled: false)
             case .app, .shortcut: return Slot(item: item, enabled: true)
+            case .share(let id): return Slot(item: item, enabled: !files.isEmpty && SlotItem.shareName(id) != nil)
             case .ext:
                 guard let ext else { return Slot(enabled: false) }
                 let exts = Set(files.map { $0.pathExtension.lowercased() })
@@ -466,6 +467,7 @@ enum SlotLook {
                 ? (FileManager.default.displayName(atPath: path) as NSString).deletingPathExtension
                 : SlotItem.appName(path)
         case .shortcut(let name): return name
+        case .share(let id): return SlotItem.shareName(id) ?? (id + " (없음)")
         }
     }
 
@@ -475,6 +477,7 @@ enum SlotLook {
         case .ext: return ext?.manifest.icon ?? "questionmark.square.dashed"
         case .app: return "app"
         case .shortcut: return "square.2.layers.3d.fill"
+        case .share(let id): return id == "airdrop" ? "airplayaudio" : "square.and.arrow.up"
         }
     }
 

@@ -180,6 +180,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             openApp(path, files)
         case .shortcut(let name):
             runShortcut(name, files)
+        case .share(let id):
+            share(id, files)
+        }
+    }
+
+    /// macOS 공유: AirDrop 은 받을 기기 고르는 창을 바로, picker 는 마우스 자리에 공유 메뉴를 띄운다
+    private func share(_ id: String, _ files: [URL]) {
+        guard !files.isEmpty else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        switch id {
+        case "airdrop":
+            guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: files) else {
+                toast.show("AirDrop 을 쓸 수 없습니다 (Wi‑Fi·Bluetooth 가 꺼져 있거나 보낼 수 없는 항목)", isError: true)
+                return
+            }
+            service.perform(withItems: files)
+        case "picker":
+            SharePicker.show(files)
+        default:
+            toast.show("알 수 없는 공유 칸입니다: \(id)", isError: true)
         }
     }
 
@@ -386,13 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.isReleasedWhenClosed = false
             settingsWindow = w
             settingsModel = model
-            // 설정 창을 닫으면 다시 메뉴 막대 전용 앱으로 (Dock 아이콘·상단 앱 메뉴 숨김)
-            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-                NSApp.setActivationPolicy(.accessory)
-            }
         }
-        // 설정 창이 열려 있는 동안은 일반 앱처럼: 화면 맨 위 메뉴 막대에 DragOn 이름과 메뉴가 보이고 Dock 에도 나옴
-        NSApp.setActivationPolicy(.regular)
+        // 설정 창이 열려 있어도 Dock 에는 나오지 않는다 (메뉴 막대 전용 앱 그대로)
         settingsModel?.reloadInstalled()
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.center()

@@ -4,17 +4,25 @@ import Foundation
 /// - "" : 빈 칸
 /// - "app:/Applications/Safari.app" : 앱 (파일을 놓으면 그 앱으로 연다)
 /// - "shortcut:회의록 만들기" : macOS 단축어 (파일을 놓으면 단축어 입력으로 넘긴다)
+/// - "share:airdrop" / "share:picker" : macOS 공유 (AirDrop 바로 / 공유 메뉴). 파일 메뉴에서만
 /// - 그 밖의 값 : 확장 id (확장 id 에는 ":" 이 들어갈 수 없다)
 public enum SlotItem: Equatable, Hashable, Sendable {
     case empty
     case ext(String)
     case app(String)
     case shortcut(String)
+    case share(String)
+
+    /// 앱이 아는 공유 대상 (id, 이름)
+    public static let shareTargets: [(id: String, name: String)] = [("airdrop", "AirDrop"), ("picker", "공유")]
+
+    public static func shareName(_ id: String) -> String? { shareTargets.first { $0.id == id }?.name }
 
     public init(_ raw: String) {
         if raw.isEmpty { self = .empty }
         else if raw.hasPrefix("app:") { self = .app(String(raw.dropFirst(4))) }
         else if raw.hasPrefix("shortcut:") { self = .shortcut(String(raw.dropFirst(9))) }
+        else if raw.hasPrefix("share:") { self = .share(String(raw.dropFirst(6))) }
         else { self = .ext(raw) }
     }
 
@@ -24,6 +32,7 @@ public enum SlotItem: Equatable, Hashable, Sendable {
         case .ext(let id): return id
         case .app(let path): return "app:" + path
         case .shortcut(let name): return "shortcut:" + name
+        case .share(let id): return "share:" + id
         }
     }
 
@@ -31,7 +40,7 @@ public enum SlotItem: Equatable, Hashable, Sendable {
     public var runsWithoutFiles: Bool {
         switch self {
         case .app, .shortcut: return true
-        case .empty, .ext: return false
+        case .empty, .ext, .share: return false
         }
     }
 
