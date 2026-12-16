@@ -5,11 +5,11 @@
 ## 명령
 
 - 확장 빌드: `scripts/build-extensions.sh [--install] [--index]`
-- 앱 패키징: `scripts/make-app.sh` → `dist/DragOn.app`
+- 앱 패키징: `scripts/make-app.sh [--install]` → `dist/DragOn.app` (`--install` 이면 `/Applications/DragOn.app` 으로 옮김: dist 에 사본이 남으면 Spotlight 에 앱이 두 개 보임. 평소 쓰는 앱은 그쪽)
 - 테스트: `cd app && swift test`
 - CLI: `app/.build/release/dg {list|check|install|run|index|fetch|get}` (이름이 `dragon` 이 아닌 이유: macOS 파일 시스템이 대소문자를 구분하지 않아 `DragOn` 앱 폴더·실행 파일과 겹침)
 - 실험 시 실제 사용자 데이터를 건드리지 않으려면 `DRAGON_HOME=<임시폴더>` 지정
-- 화면 확인: `DRAGON_DEMO=ring|settings|ring-png:<경로> dist/DragOn.app/Contents/MacOS/DragOn` (ring-png 는 원형 메뉴를 PNG로 그리고 종료, `DRAGON_DEMO_RING=launcher` 면 실행 메뉴). 알림 모양: `DRAGON_DEMO=toast-png:<경로>`
+- 화면 확인: `DRAGON_DEMO=ring|settings|ring-png:<경로> dist/DragOn.app/Contents/MacOS/DragOn` (`--install` 로 만들었으면 `/Applications/DragOn.app/...`. ring-png 는 원형 메뉴를 PNG로 그리고 종료, `DRAGON_DEMO_RING=launcher` 면 실행 메뉴). 알림 모양: `DRAGON_DEMO=toast-png:<경로>`
 
 ## 고정 사항
 

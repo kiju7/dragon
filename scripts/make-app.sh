@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # DragOn.app 만들기 (기본 확장 포함) → dist/DragOn.app
+# --install: 만든 앱을 /Applications/DragOn.app 으로 옮김 (로그인 시 자동 실행은 앱 위치가 고정돼야 안정적.
+#            dist 에 사본을 남기면 Spotlight·Launchpad 에 앱이 두 개 보여서 옮긴다)
 set -euo pipefail
+INSTALL=0
+[[ "${1:-}" == "--install" ]] && INSTALL=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # OUT: 앱을 만들 폴더 (기본 dist). 릴리즈는 dist/release 에 만들어 쓰던 앱을 건드리지 않는다
 APP="${OUT:-$ROOT/dist}/DragOn.app"
@@ -54,3 +58,9 @@ else
   echo "서명: $SIGN_ID"
 fi
 du -sh "$APP" | awk -v p="$APP" '{print "→ " p " (" $1 ")"}'
+
+if (( INSTALL )); then
+  rm -rf /Applications/DragOn.app
+  mv "$APP" /Applications/DragOn.app
+  echo "→ /Applications/DragOn.app 으로 옮김"
+fi

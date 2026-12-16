@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import DragOnCore
 
@@ -1206,6 +1207,8 @@ extension View {
 /// macOS 권한 안내. 앱이 직접 켤 수는 없어서, 상태를 보여주고 시스템 설정의 그 자리를 열어 준다
 struct AccessView: View {
     @State private var fullDisk = AccessView.hasFullDiskAccess()
+    @State private var login = SMAppService.mainApp.status
+    @State private var loginError: String?
 
     /// 전체 디스크 접근이 켜져 있는지: 그 권한이 있어야만 읽히는 파일을 열어 본다
     static func hasFullDiskAccess() -> Bool {
@@ -1215,6 +1218,12 @@ struct AccessView: View {
         return false
     }
 
+    /// macOS 27 부터 '전체 디스크 접근'이 '시스템 및 앱 보호 기능 오버라이드'로 합쳐졌고,
+    /// 예전 주소(Privacy_AllFiles)는 개인정보 보호 첫 화면만 연다. 새 화면은 Privacy_Accessibility 주소로 열린다
+    static let newPrivacyPanes = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    static var fullDiskTitle: String { newPrivacyPanes ? "시스템 및 앱 보호 기능 오버라이드 (전체 디스크 접근)" : "전체 디스크 접근" }
+    static var fullDiskAnchor: String { newPrivacyPanes ? "Privacy_Accessibility" : "Privacy_AllFiles" }
+
     static func openPane(_ anchor: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
@@ -1223,9 +1232,10 @@ struct AccessView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            row(icon: "externaldrive.fill.badge.checkmark", title: "전체 디스크 접근",
+            loginRow
+            row(icon: "externaldrive.fill.badge.checkmark", title: Self.fullDiskTitle,
                 detail: "켜 두면 데스크탑·문서·다운로드·외장 디스크·네트워크 폴더에서 처음 쓸 때마다 \"접근 허용\"을 묻지 않아요. 켠 뒤에는 DragOn를 다시 열어야 적용돼요.",
-                state: fullDisk ? "허용됨" : "꺼짐", ok: fullDisk) { Self.openPane("Privacy_AllFiles") }
+                state: fullDisk ? "허용됨" : "꺼짐", ok: fullDisk) { Self.openPane(Self.fullDiskAnchor) }
             row(icon: "macwindow.on.rectangle", title: "Finder 제어 (자동화)",
                 detail: "단축키를 눌렀을 때 Finder에서 고른 파일을 알아내는 데 써요. 처음 한 번 macOS가 물어봐요.",
                 state: nil, ok: true) { Self.openPane("Privacy_Automation") }
@@ -1236,7 +1246,44 @@ struct AccessView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fullDisk = Self.hasFullDiskAccess()
+            login = SMAppService.mainApp.status
         }
+    }
+
+    /// 로그인할 때 DragOn 자동으로 켜기 (macOS 로그인 항목에 이 앱을 등록)
+    private var loginRow: some View {
+        let inApps = Bundle.main.bundlePath.hasPrefix("/Applications/")
+        var detail = "Mac을 켜고 로그인하면 DragOn이 저절로 켜져요."
+        if login == .requiresApproval { detail += " 시스템 설정 > 일반 > 로그인 항목에서 DragOn을 허용해 주세요." }
+        if !inApps { detail += " 지금 앱이 응용 프로그램 폴더 밖(\(Bundle.main.bundlePath))에 있어요. 앱을 옮기면 자동 실행이 풀려요." }
+        if let loginError { detail += "\n\(loginError)" }
+        return HStack(alignment: .center, spacing: 14) {
+            Image(systemName: "power").font(.system(size: 18)).frame(width: 30)
+                .foregroundStyle(Brand.color)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("로그인 시 자동 실행").font(.system(size: 13, weight: .semibold))
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            if login == .requiresApproval {
+                Button("설정 열기") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            Toggle("", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+                .toggleStyle(.switch).labelsHidden()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+
+    private func setLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch {
+            loginError = "바꾸지 못했어요: \(error.localizedDescription)"
+        }
+        login = SMAppService.mainApp.status
     }
 
     private func row(icon: String, title: String, detail: String, state: String?, ok: Bool,
