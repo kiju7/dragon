@@ -25,6 +25,8 @@ ditto -c -k --keepParent "$OUT/DragOn.app" "$ZIP"
 # 처음 설치용 DMG. 이름에 버전을 넣지 않아야 README 의 releases/latest/download/DragOn.dmg 가 늘 최신을 가리킨다
 DMG="$OUT/DragOn.dmg"
 "$ROOT/scripts/make-dmg.sh" "$OUT/DragOn.app" "$DMG"
+# 다 묶었으면 앱 폴더는 지운다 (남겨 두면 Spotlight·Launchpad 에 DragOn 이 여러 개 보임)
+rm -rf "$OUT/DragOn.app"
 
 git -C "$ROOT" push origin HEAD
 gh release create "$TAG" "$ZIP" "$DMG" --repo kiju7/dragon --target "$(git -C "$ROOT" rev-parse HEAD)" \
