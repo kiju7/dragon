@@ -136,7 +136,15 @@ final class RadialView: NSView {
     static let hoverGrow: CGFloat = 5
     /// i 번째 칸을 늘릴 길이 (올려 둔 칸이고 쓸 수 있을 때만)
     private func grow(_ i: Int) -> CGFloat {
-        hovered == i && slots.indices.contains(i) && slots[i].enabled ? Self.hoverGrow : 0
+        hovered == i && usable(i) ? Self.hoverGrow : 0
+    }
+    /// 첫 화면의 빈 칸: 누르거나 파일을 놓으면 그 칸을 채우러 설정을 연다
+    func fillable(_ i: Int) -> Bool {
+        expanded == nil && onEmpty != nil && slots.indices.contains(i) && slots[i].isEmpty
+    }
+    /// 누르거나 놓을 수 있는 칸 (실행되는 칸 또는 채울 빈 칸)
+    private func usable(_ i: Int) -> Bool {
+        slots.indices.contains(i) && (slots[i].enabled || fillable(i))
     }
     /// 첫 화면의 칸들 (세부 동작을 펼쳤다가 돌아올 때 씀)
     private var mainSlots: [Slot] = []
@@ -146,6 +154,8 @@ final class RadialView: NSView {
     var onDrop: ((Slot, [URL]) -> Void)?
     /// 클릭 모드에서 가운데를 누르거나 Esc 를 눌렀을 때
     var onCancel: (() -> Void)?
+    /// 빈 칸을 눌렀을 때 (칸 번호). 설정을 열어 그 칸을 채우게 한다
+    var onEmpty: ((Int) -> Void)?
     /// 클릭 모드에서 실행할 파일
     var files: [URL] = []
     var clickMode = false
@@ -242,11 +252,12 @@ final class RadialView: NSView {
 
         for (i, slot) in slots.enumerated() {
             let mid = CGFloat(i) * sector
-            let isHover = hovered == i && slot.enabled
+            let isHover = hovered == i && usable(i)
             let path = segmentPath(i, grow: grow(i))
 
             ctx.addPath(path)
-            ctx.setFillColor((isHover ? Brand.ns.withAlphaComponent(0.55 + 0.35 * t) : shade).cgColor)
+            let hoverFill = slot.isEmpty ? NSColor.white.withAlphaComponent(0.14) : Brand.ns.withAlphaComponent(0.55 + 0.35 * t)
+            ctx.setFillColor((isHover ? hoverFill : shade).cgColor)
             ctx.fillPath()
             // 유리 가장자리: 위쪽은 밝게, 아래쪽은 옅게
             ctx.saveGState()
@@ -264,7 +275,7 @@ final class RadialView: NSView {
 
             let r = (Self.inner + Self.outer) / 2 + grow(i) / 2
             let c = CGPoint(x: center.x + r * sin(mid), y: center.y + r * cos(mid))
-            let alpha: CGFloat = slot.isEmpty ? 0.3 : (slot.enabled ? 1 : 0.35)
+            let alpha: CGFloat = slot.isEmpty ? (isHover ? 0.8 : 0.3) : (slot.enabled ? 1 : 0.35)
             NSGraphicsContext.saveGraphicsState()
             textShadow.set()
             if let app = slot.image {
@@ -308,12 +319,16 @@ final class RadialView: NSView {
         let k = dragKey?.shortLabel ?? ""
         // 끌면서 연 메뉴이고 펼치기 키가 연 키와 같으면 "한 번 더", 아니면 그 키를 "누르기"
         let ek = (expandKey?.shortLabel ?? "") + (!clickMode && expandKey?.keyCode == dragKey?.keyCode ? " 한 번 더" : " 누르기")
-        if let h = hovered, slots.indices.contains(h), !slots[h].isEmpty {
+        if let h = hovered, fillable(h) {
+            text = "빈 칸\n\(clickMode ? "눌러서" : "놓으면") 채우기"
+        } else if let h = hovered, slots.indices.contains(h), !slots[h].isEmpty {
             if !slots[h].enabled { text = files.isEmpty ? "파일이\n필요해요" : "이 파일은\n못 받아요" }
             else if slots[h].hasActions, expandKey != nil { text = "\(slots[h].name)\n\(ek): 펼치기" }
             else { text = "\(slots[h].name)\n\(clickMode ? "눌러서" : "놓으면") 실행" }
         } else if let e = expanded {
             text = "\(e.manifest.name)\n\(ek): 돌아가기"
+        } else if expanded == nil, slots.allSatisfy(\.isEmpty) {
+            text = "칸이 비어 있어요\n\(clickMode ? "눌러서" : "놓아서") 채우기"
         } else {
             if key == .launcher { text = "실행할 것을\n클릭" }
             else { text = clickMode ? "파일 \(files.count)개\n칸을 클릭" : "\(k)\n여기 놓으면 취소" }
@@ -356,6 +371,7 @@ final class RadialView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard clickMode else { return }
         if let i = slotIndex(at: convert(event.locationInWindow, from: nil)) {
+            if fillable(i) { onEmpty?(i); return }
             guard slots[i].enabled else { NSSound.beep(); return }
             onDrop?(slots[i], files)
         } else {
@@ -384,10 +400,9 @@ final class RadialView: NSView {
             return
         }
         // 1~8 숫자키로 칸 고르기
-        if clickMode, let c = event.charactersIgnoringModifiers, let n = Int(c), (1...slots.count).contains(n),
-           slots[n - 1].enabled {
-            onDrop?(slots[n - 1], files)
-            return
+        if clickMode, let c = event.charactersIgnoringModifiers, let n = Int(c), (1...slots.count).contains(n) {
+            if fillable(n - 1) { onEmpty?(n - 1); return }
+            if slots[n - 1].enabled { onDrop?(slots[n - 1], files); return }
         }
         super.keyDown(with: event)
     }
@@ -397,8 +412,8 @@ final class RadialView: NSView {
     private func operation(_ info: NSDraggingInfo) -> NSDragOperation {
         let i = slotIndex(at: convert(info.draggingLocation, from: nil))
         hovered = i
-        guard let i, slots[i].enabled else { return [] }
-        return .copy
+        guard let i, usable(i) else { return [] }
+        return fillable(i) ? .link : .copy
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { operation(sender) }
@@ -406,8 +421,9 @@ final class RadialView: NSView {
     override func draggingExited(_ sender: NSDraggingInfo?) { hovered = nil }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let i = slotIndex(at: convert(sender.draggingLocation, from: nil)),
-              slots[i].enabled else { return false }
+        guard let i = slotIndex(at: convert(sender.draggingLocation, from: nil)) else { return false }
+        if fillable(i) { onEmpty?(i); return true }
+        guard slots[i].enabled else { return false }
         let urls = sender.draggingPasteboard.readObjects(
             forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else { return false }

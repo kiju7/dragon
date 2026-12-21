@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         installBundledExtensions()
         Selection.cleanClipboardImages(keep: 0)  // 지난번에 남은 클립보드 이미지 정리
+        // 설정 파일이 없으면 처음 실행 (Config.load 가 기본 설정을 만들어 저장한다)
+        let firstRun = !FileManager.default.fileExists(atPath: Paths.config.path)
         config = Config.load()
         GlassTint.value = config.glassTint
         GlassTint.watchSystem()
@@ -39,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.activate(slot, files)
         }
         panel.radial.onCancel = { [weak self] in self?.panel.hide() }
+        // 빈 칸을 누르면 설정을 열어 그 칸을 채우게 한다
+        panel.radial.onEmpty = { [weak self] slot in
+            guard let self else { return }
+            self.panel.hide()
+            self.showSettings(tab: .ring, ring: self.panel.radial.key, slot: slot)
+        }
         hotkeys.onFire = { [weak self] action in self?.hotkeyPressed(action) }
         applyHotkeys()
         watcher.onKey = { [weak self] key, files in self?.dragKeyPressed(key, files) }
@@ -48,6 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         watcher.start()
         AppUpdater.shared.start()
+
+        // 처음 실행이면 권한 탭을 열어 켜야 할 것과 순서를 안내한다
+        // 권한 안내에서 '다시 열기'로 켜졌으면 권한 탭을 다시 연다
+        let showAccess = firstRun || CommandLine.arguments.contains("--show-access")
+        if showAccess, ProcessInfo.processInfo.environment["DRAGON_DEMO"] == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.showSettings(tab: .access) }
+        }
 
         // 화면 확인용 DRAGON_DEMO 값: ring, ring-png:<경로>, toast-png:<경로>, toast:<문구>,
         // settings, run:<id>:<파일,…>
@@ -105,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.toast.show(msg.hasPrefix("!") ? String(msg.dropFirst()) : msg, isError: msg.hasPrefix("!"))
             }
+        case "guide":
+            // 권한 안내 창: 시스템 설정을 열고 옆에 붙인다
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { PaneGuide.shared.show(.fullDisk) }
         case "settings":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.openSettings() }
         case let v? where v.hasPrefix("run:"):
@@ -154,11 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func openRing(_ key: RingKey, _ files: [URL], clickMode: Bool = false) {
         panel.radial.dragKey = config.dragKey
         panel.radial.expandKey = config.expandKey
+        // 칸이 모두 비어 있어도 연다: 빈 칸을 누르면 설정에서 바로 채울 수 있다
         let slots = slots(for: key, files: files)
-        guard slots.contains(where: { !$0.isEmpty }) else {
-            toast.show("\(key.label)가 비어 있습니다: 메뉴바 아이콘 → 설정에서 칸을 채워 주세요")
-            return
-        }
         panel.show(key: key, slots: slots, files: files, clickMode: clickMode)
     }
 
@@ -271,11 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !finder.isEmpty { openRing(key, finder, clickMode: true); return }
             if config.hasLauncher { openRing(.launcher, [], clickMode: true); return }
             let clip = Selection.clipboard()
-            guard !clip.isEmpty else {
-                toast.show(hint + " (설정 → 원형 메뉴 → 실행 메뉴에 앱·단축어를 넣으면 파일 없이도 열려요)", isError: true)
-                return
-            }
-            openRing(key, clip, clickMode: true)
+            // 고른 파일도 클립보드 파일도 없으면 빈 실행 메뉴라도 연다 (빈 칸을 눌러 앱·단축어를 채울 수 있게)
+            openRing(clip.isEmpty ? .launcher : key, clip, clickMode: true)
         case .run(let id):
             let files: [URL]
             do { files = try Selection.current() } catch {
@@ -379,7 +391,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(Paths.extensions)
     }
 
-    @objc private func openSettings() {
+    @objc private func openSettings() { showSettings() }
+
+    /// 설정 창 열기. tab 을 주면 그 탭으로, slot 을 주면 그 원형 메뉴 칸의 고르기 창까지 띄운다
+    private func showSettings(tab: SettingsView.Tab? = nil, ring: RingKey? = nil, slot: Int? = nil) {
         if settingsWindow == nil {
             let model = SettingsModel(config: config)
             model.onChange = { [weak self] c in
@@ -409,6 +424,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 설정 창이 열려 있어도 Dock 에는 나오지 않는다 (메뉴 막대 전용 앱 그대로)
         settingsModel?.reloadInstalled()
+        if let tab { settingsModel?.tab = tab }
+        if let ring {
+            settingsModel?.key = ring == .launcher ? .launcher : .shift
+            if ring == .launcher, settingsModel?.shortcuts.isEmpty == true { settingsModel?.loadShortcuts() }
+        }
+        if let slot { settingsModel?.openSlot = slot }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.center()
         settingsWindow?.makeKeyAndOrderFront(nil)

@@ -23,4 +23,6 @@
 - Keka 는 자체 앱 격리라 sandbox-exec 안에서 `Keka --cli` 를 못 씀(종료 133, open 경유 시 인자 버려짐) → `open -a Keka 파일` 로 넘김
 - 스크립트와 함께 설치할 파일은 manifest `files` 에 적은 것만 설치됨. 실행 파일은 저장소에 안 올리고(`extensions/*/bin/` 무시) 확장 폴더의 `prepare.sh` 로 빌드 (jdoc-parse: jdoc 정적·universal 빌드)
 - `make-app.sh` 는 키체인의 Apple Development/Developer ID 인증서로 서명 (임시 서명이면 빌드마다 macOS가 폴더 접근·자동화 허용을 잊음). `SIGN_ID` 로 바꿀 수 있음
+- 앱에 필요한 macOS 권한은 Finder 제어(자동화)뿐, 전체 디스크 접근은 선택. 손쉬운 사용·입력 모니터링은 안 씀 (단축키는 Carbon, 키 감지는 상태 폴링)
+- macOS 27 전체 디스크 접근은 개인정보 보호 및 보안 첫 화면의 '전체 디스크 접근 권한' 항목 (`Privacy_AllFiles` 주소는 첫 화면까지만 열림). '시스템 및 앱 보호 기능 오버라이드'는 손쉬운 사용, '파일 및 폴더'의 + 는 폴더별 권한이라 둘 다 아님. 사용자 폴더의 TCC.db 가 없어져 `Access.hasFullDiskAccess` 는 여러 파일을 열어 보고 판단
 - 원형 메뉴 칸 값은 `SlotItem` 문자열: 확장 id / `app:<경로>` / `shortcut:<이름>` / `share:airdrop|picker`(파일 메뉴 전용). 실행 메뉴는 `RingKey.launcher`

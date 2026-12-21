@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 import DragOnCore
 
@@ -7,6 +6,10 @@ final class SettingsModel: ObservableObject {
     @Published var config: Config
     @Published var installed: [InstalledExtension] = []
     @Published var key: RingKey = .shift
+    /// 보고 있는 탭 (앱이 원형 메뉴의 빈 칸이나 처음 실행 안내에서 바로 열 때 바꾼다)
+    @Published var tab: SettingsView.Tab = SettingsView.Tab(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_TAB"] ?? "") ?? .ring
+    /// 원형 메뉴 탭에서 바로 고르기 창을 띄울 칸 (원형 메뉴의 빈 칸을 눌렀을 때)
+    @Published var openSlot: Int?
     @Published var status = ""
     @Published var busy = false
     /// macOS 단축어 이름 목록 (실행 메뉴 편집 때 불러옴)
@@ -297,7 +300,7 @@ final class SettingsModel: ObservableObject {
 /// 설정 창. 위쪽 가운데에 탭(아이콘 + 이름), 아래는 유리 위의 카드 한 장
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
-    @State private var tab: Tab = Tab(rawValue: ProcessInfo.processInfo.environment["DRAGON_DEMO_TAB"] ?? "") ?? .ring
+    private var tab: Tab { model.tab }
 
     enum Tab: String, CaseIterable {
         case ring = "원형 메뉴", hotkey = "단축키", access = "권한", store = "확장 둘러보기"
@@ -335,7 +338,7 @@ struct SettingsView: View {
                 switch tab {
                 case .ring: RingEditor(model: model)
                 case .hotkey: HotkeyEditor(model: model)
-                case .access: AccessView()
+                case .access: AccessView(model: model)
                 case .store: StoreView(model: model)
                 }
             }
@@ -357,7 +360,7 @@ struct SettingsView: View {
     private func tabButton(_ t: Tab) -> some View {
         let on = tab == t
         return Button {
-            withAnimation(.easeOut(duration: 0.15)) { tab = t }
+            withAnimation(.easeOut(duration: 0.15)) { model.tab = t }
         } label: {
             SteadyLabel(title: t.rawValue, icon: t.icon, size: 12.5, on: on)
                 .padding(.horizontal, 14).padding(.vertical, 7)
@@ -472,8 +475,19 @@ struct RingEditor: View {
         .coordinateSpace(name: Self.space)
         .overlay(alignment: .topLeading) { dragChip }
         .onDisappear { model.stopRecording() }
+        // 원형 메뉴의 빈 칸을 눌러 설정을 열었으면 그 칸의 고르기 창을 바로 띄운다
+        .onAppear(perform: takeOpenSlot)
+        .onChange(of: model.openSlot) { _, _ in takeOpenSlot() }
         // 설치된 확장의 새 버전을 알아보려고 스토어 목록을 미리 읽는다
         .task { await model.store.loadOnce() }
+    }
+
+    private func takeOpenSlot() {
+        guard let s = model.openSlot else { return }
+        model.openSlot = nil
+        guard slots.indices.contains(s) else { return }
+        // 창이 막 열리는 중이면 팝업 자리가 아직 없어서 조금 뒤에 띄운다
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { card = CardSlot(slot: s) }
     }
 
     // MARK: 원형
@@ -1201,113 +1215,5 @@ extension View {
         self.scrollContentBackground(.hidden)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// macOS 권한 안내. 앱이 직접 켤 수는 없어서, 상태를 보여주고 시스템 설정의 그 자리를 열어 준다
-struct AccessView: View {
-    @State private var fullDisk = AccessView.hasFullDiskAccess()
-    @State private var login = SMAppService.mainApp.status
-    @State private var loginError: String?
-
-    /// 전체 디스크 접근이 켜져 있는지: 그 권한이 있어야만 읽히는 파일을 열어 본다
-    static func hasFullDiskAccess() -> Bool {
-        let path = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
-        let fd = open(path, O_RDONLY)
-        if fd >= 0 { close(fd); return true }
-        return false
-    }
-
-    /// macOS 27 부터 '전체 디스크 접근'이 '시스템 및 앱 보호 기능 오버라이드'로 합쳐졌고,
-    /// 예전 주소(Privacy_AllFiles)는 개인정보 보호 첫 화면만 연다. 새 화면은 Privacy_Accessibility 주소로 열린다
-    static let newPrivacyPanes = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-    static var fullDiskTitle: String { newPrivacyPanes ? "시스템 및 앱 보호 기능 오버라이드 (전체 디스크 접근)" : "전체 디스크 접근" }
-    static var fullDiskAnchor: String { newPrivacyPanes ? "Privacy_Accessibility" : "Privacy_AllFiles" }
-
-    static func openPane(_ anchor: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            loginRow
-            row(icon: "externaldrive.fill.badge.checkmark", title: Self.fullDiskTitle,
-                detail: "켜 두면 데스크탑·문서·다운로드·외장 디스크·네트워크 폴더에서 처음 쓸 때마다 \"접근 허용\"을 묻지 않아요. 켠 뒤에는 DragOn를 다시 열어야 적용돼요.",
-                state: fullDisk ? "허용됨" : "꺼짐", ok: fullDisk) { Self.openPane(Self.fullDiskAnchor) }
-            row(icon: "macwindow.on.rectangle", title: "Finder 제어 (자동화)",
-                detail: "단축키를 눌렀을 때 Finder에서 고른 파일을 알아내는 데 써요. 처음 한 번 macOS가 물어봐요.",
-                state: nil, ok: true) { Self.openPane("Privacy_Automation") }
-            row(icon: "folder.badge.questionmark", title: "폴더별 접근 기록",
-                detail: "전체 디스크 접근 대신 폴더 종류별로 허용한 기록이에요. 한 번 허용하면 다시 묻지 않아요 (앱을 새로 빌드해 서명이 바뀌면 다시 물어요).",
-                state: nil, ok: true) { Self.openPane("Privacy_FilesAndFolders") }
-            Spacer()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            fullDisk = Self.hasFullDiskAccess()
-            login = SMAppService.mainApp.status
-        }
-    }
-
-    /// 로그인할 때 DragOn 자동으로 켜기 (macOS 로그인 항목에 이 앱을 등록)
-    private var loginRow: some View {
-        let inApps = Bundle.main.bundlePath.hasPrefix("/Applications/")
-        var detail = "Mac을 켜고 로그인하면 DragOn이 저절로 켜져요."
-        if login == .requiresApproval { detail += " 시스템 설정 > 일반 > 로그인 항목에서 DragOn을 허용해 주세요." }
-        if !inApps { detail += " 지금 앱이 응용 프로그램 폴더 밖(\(Bundle.main.bundlePath))에 있어요. 앱을 옮기면 자동 실행이 풀려요." }
-        if let loginError { detail += "\n\(loginError)" }
-        return HStack(alignment: .center, spacing: 14) {
-            Image(systemName: "power").font(.system(size: 18)).frame(width: 30)
-                .foregroundStyle(Brand.color)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("로그인 시 자동 실행").font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 12)
-            if login == .requiresApproval {
-                Button("설정 열기") { SMAppService.openSystemSettingsLoginItems() }
-            }
-            Toggle("", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
-                .toggleStyle(.switch).labelsHidden()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
-    }
-
-    private func setLogin(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            loginError = nil
-        } catch {
-            loginError = "바꾸지 못했어요: \(error.localizedDescription)"
-        }
-        login = SMAppService.mainApp.status
-    }
-
-    private func row(icon: String, title: String, detail: String, state: String?, ok: Bool,
-                     open: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            Image(systemName: icon).font(.system(size: 18)).frame(width: 30)
-                .foregroundStyle(ok ? Brand.color : .orange)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(title).font(.system(size: 13, weight: .semibold))
-                    if let state {
-                        Text(state).font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Capsule().fill((ok ? Color.green : Color.orange).opacity(0.25)))
-                            .foregroundStyle(ok ? Color.green : Color.orange)
-                    }
-                }
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 12)
-            Button("설정 열기", action: open).controlSize(.regular)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
     }
 }
